@@ -105,18 +105,20 @@ describe("the device pixel ratio", () => {
   });
 
   it("remeasures plain text measured in the DOM (a style Canvas cannot express)", () => {
-    const flush = queuedFrames(16);
+    const layout = stubMeasuredLayout(16, { characterWidth: 1, queuedFrames: true, stubFonts: false });
     const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       return { width: this.textContent?.length ?? 0, height: 16 } as DOMRect;
     });
     const dpr = resolution();
     const { container } = render(<TextTruncate mode="middle" text="plain-long-file-name.pdf" />);
-    container.querySelector<HTMLElement>("[data-truncate]")!.style.fontOpticalSizing = "none";
-    flush();
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+    root.style.fontOpticalSizing = "none";
+    layout.deliverResize(root);
+    layout.flush();
     expect(dpr.live()).toHaveLength(1);
     reads.mockClear();
     dpr.change(2);
-    flush();
+    layout.flush();
     expect(reads).toHaveBeenCalled();
   });
 
@@ -143,19 +145,21 @@ describe("the device pixel ratio", () => {
         ))}
       </>,
     );
-    // Before the first flush, only HighlightedMatchText scans each item once (50).
-    // syncResolutionNeed must not run a second uncached match scan in useLayoutEffect.
-    expect(textLowercased).toBe(COUNT);
-
-    textLowercased = 0;
-    flush();
-    // First flush scans once per measurement session (50) and once per CutHighlightedText render (50).
-    expect(textLowercased).toBe(COUNT * 2);
+    // On mount, each item scans once in HighlightedMatchText (50), once in
+    // immediate Canvas measurement (50, cached on job.matchRanges), and once
+    // in the immediate CutHighlightedText commit (50).
+    expect(textLowercased).toBe(COUNT * 3);
     // All 50 matching instances share a single matchMedia query and a single listener.
     expect(dpr.match).toHaveBeenCalledTimes(1);
     expect(dpr.live()).toHaveLength(1);
     expect(dpr.live()[0].listeners.size).toBe(1);
     expect(dpr.live()[0].media).toContain("1dppx");
+
+    textLowercased = 0;
+    flush();
+    // Batched DOM verification reuses cached matchRanges (0 measurement scans)
+    // and only CutHighlightedText re-renders when verified flips true (50).
+    expect(textLowercased).toBe(COUNT);
 
     const visibleLengths = () =>
       [...container.querySelectorAll("[data-truncate-visible]")].map((node) => node.textContent?.length ?? 0);
@@ -380,5 +384,82 @@ describe("highlight spans of a cut", () => {
     expect(shown()).toBe(before.text);
     expect(marker()).not.toBeNull();
     expect(marker()).not.toBe(before.node);
+  });
+});
+
+describe("first-paint truncation on mount in middle mode", () => {
+  const fileName = "Quarterly-design-review.pdf";
+
+  it("truncates before the first requestAnimationFrame when mounted into a sized container", () => {
+    const layout = stubMeasuredLayout(100, { queuedFrames: true, stubRect: true, stubFonts: false });
+    const { container } = render(<TextTruncate mode="middle" text={fileName} />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+
+    expect(root.dataset.truncateState).toBe("truncated");
+    expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
+    expect(root.querySelector("[data-truncate-full-text]")?.textContent).toBe(fileName);
+    expect(layout.requestAnimationFrame).not.toHaveBeenCalled();
+  });
+
+  it("commits a Canvas-selected middle cut before RAF for highlighted text, then verifies in DOM on RAF", () => {
+    const layout = stubMeasuredLayout(100, { queuedFrames: true, stubRect: true, stubFonts: false });
+    const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    reads.mockClear();
+
+    const { container } = render(<TextTruncate mode="middle" text={fileName} query="design" />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+
+    // Already middle-truncated with highlighted marker before RAF, clipping flush
+    // until batched DOM verification runs (zero DOM probe reads during mount).
+    expect(root.dataset.truncateState).toBe("truncated");
+    expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
+    expect(highlights(container)).toEqual(["{...}"]);
+    expect(root.className).toContain("overflow-hidden");
+    expect(root.className).not.toContain("overflow-visible");
+    expect(reads).not.toHaveBeenCalled();
+    expect(layout.requestAnimationFrame).toHaveBeenCalledTimes(1);
+
+    // Batched RAF runs DOM verification and enables paint-clip.
+    layout.flush();
+    expect(reads).toHaveBeenCalled();
+    expect(root.className).toContain("overflow-visible");
+  });
+
+  it("batches 30 freshly mounted middle-mode instances before RAF with shared Canvas caching", () => {
+    const layout = stubMeasuredLayout(100, { queuedFrames: true, stubRect: true, stubFonts: false });
+    const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    reads.mockClear();
+
+    const { container } = render(
+      <>
+        {Array.from({ length: 30 }, (_, i) => (
+          <TextTruncate key={i} mode="middle" text={fileName} />
+        ))}
+      </>,
+    );
+
+    const roots = [...container.querySelectorAll<HTMLElement>("[data-truncate]")];
+    expect(roots).toHaveLength(30);
+    for (const root of roots) {
+      expect(root.dataset.truncateState).toBe("truncated");
+      expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
+    }
+    expect(layout.requestAnimationFrame).not.toHaveBeenCalled();
+    expect(reads).not.toHaveBeenCalled();
+  });
+
+  it("falls back to scheduled measurement when mounted at zero width and truncates once sized", () => {
+    const layout = stubMeasuredLayout(0, { queuedFrames: true, stubFonts: false });
+    const { container } = render(<TextTruncate mode="middle" text={fileName} />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe(fileName);
+    expect(layout.requestAnimationFrame).toHaveBeenCalledTimes(1);
+
+    layout.setWidth(100);
+    layout.flush();
+    expect(root.dataset.truncateState).toBe("truncated");
+    expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
   });
 });

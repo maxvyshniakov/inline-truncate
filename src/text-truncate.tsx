@@ -14,6 +14,7 @@ import {
   estimateContentWidth,
   fullTextState,
   invalidateMeasurements,
+  measureJobImmediate,
   scheduleJob,
   type MeasureJob,
 } from "./scheduler.js";
@@ -259,19 +260,19 @@ export const TextTruncate = React.memo(function TextTruncate({
       job.className = className;
       job.emojiText = hasEmoji(text);
       const previousInputs = resumedFromInactiveRef.current;
+      let holdingCut = false;
       if (previousInputs) {
         resumedFromInactiveRef.current = null;
+        holdingCut = previousInputs.source === text
+          && previousInputs.mode === mode
+          && previousInputs.query === query
+          && previousInputs.startEllipsis === startEllipsis;
         // Resuming measurement after CSS took over: keep a held cut only when
         // it still belongs to these inputs so middle->end->middle does not flash
         // a frame of clipped text without an ellipsis; mark it unverified so it
         // clips flush until re-measured at the current width.
         setTruncation((previous) => {
-          const reusable = previous.cut !== null
-            && previous.source === text
-            && previousInputs.source === text
-            && previousInputs.mode === mode
-            && previousInputs.query === query
-            && previousInputs.startEllipsis === startEllipsis;
+          const reusable = previous.cut !== null && holdingCut;
           if (reusable) {
             return previous.measured || previous.verified
               ? { ...previous, measured: false, verified: false, measuredWidth: undefined }
@@ -283,7 +284,16 @@ export const TextTruncate = React.memo(function TextTruncate({
         });
       }
       syncResolutionNeed();
-      scheduleJob(job);
+      // Modes without a CSS ellipsis fallback (middle mode) measure immediately
+      // inside useLayoutEffect on fresh mount so truncation commits before
+      // first paint instead of flashing one frame of hard-clipped full text.
+      if (mode === "middle" && !holdingCut) {
+        if (!measureJobImmediate(job)) {
+          scheduleJob(job);
+        }
+      } else {
+        scheduleJob(job);
+      }
       return undefined;
     }
 

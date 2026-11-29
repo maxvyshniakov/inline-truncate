@@ -4,6 +4,14 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
+### Fixed
+
+- Freshly mounted `mode="middle"` `<TextTruncate>` instances now measure and commit their truncated string
+  synchronously inside `useLayoutEffect` when their container already has a non-zero width, eliminating the
+  single-frame flash of untruncated, hard-clipped text before the first animation frame (data-grid#210). Highlighted
+  and emoji mounts commit their Canvas-selected cut immediately (clipping flush) and defer DOM verification to a
+  single batched animation frame so mounting many cells at once avoids layout thrashing.
+
 ## 0.6.2 - 2026-11-28
 
 ### Fixed

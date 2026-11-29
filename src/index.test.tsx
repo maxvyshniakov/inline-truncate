@@ -547,8 +547,9 @@ describe("TextTruncate repeated measurement", () => {
     });
     const { container } = render(<TextTruncate mode="middle" text="abcdefghijkl" />);
     const element = truncateRoot(container);
+    expect(visibleText(element)).toBe("abcdefghijkl");
     element.style.fontOpticalSizing = "none";
-    act(() => { frames.shift()!(0); });
+    act(() => { notify(); frames.shift()!(0); });
     expect(visibleText(element)).not.toBe("abcdefghijkl");
     element.style.fontOpticalSizing = "auto";
     act(() => { notify(); frames.shift()!(0); });
@@ -564,7 +565,6 @@ describe("TextTruncate repeated measurement", () => {
     const measureText = vi.fn((value: string) => ({width:value.length}));
     vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({font:"",measureText} as unknown as CanvasRenderingContext2D);
     const {rerender} = render(<TextTruncate mode="middle" text="a-long-filename.pdf" className="small" />);
-    act(() => {frames.shift()!(0);});
     expect(screen.getByText("a-lo...e.pdf")).toBeTruthy();
     const calls = measureText.mock.calls.length;
     act(() => {notify(); frames.shift()!(0);});
@@ -614,13 +614,16 @@ describe("TextTruncate decorated node lifetime", () => {
   }
   it("recreates highlighted spans when a cut or query changes", () => {
     const nextFrame=measurementFrames();
-    const {rerender}=render(<TextTruncate mode="middle" query="abc" text="abc-long-filename.pdf" />);
-    const original=screen.getByText("abc");
+    const {container,rerender}=render(<TextTruncate mode="middle" query="abc" text="abc-long-filename.pdf" />);
     nextFrame();
     const cut=screen.getByText("abc");
-    expect(cut).not.toBe(original);
+    vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockReturnValue(14);
+    deliverResize(truncateRoot(container));
+    nextFrame();
+    const widerCut=screen.getByText("abc");
+    expect(widerCut).not.toBe(cut);
     rerender(<TextTruncate mode="middle" query="ABC" text="abc-long-filename.pdf" />);
-    expect(screen.getByText("abc")).not.toBe(cut);
+    expect(screen.getByText("abc")).not.toBe(widerCut);
     nextFrame();
   });
   it("retains the ordinary text node from one cut to the next when no query decorates it", () => {
@@ -704,7 +707,7 @@ describe("TextTruncate native verification boundaries", () => {
     const {next}=scene(20,value=>value.length*scale,value=>value.length*scale);
     const text="abcdefghij-file.pdf";
     const {container}=render(<TextTruncate mode="middle" text={text} />);
-    next();expect(visibleText(container)).toBe(text);
+    expect(visibleText(container)).toBe(text);
     const element=container.querySelector<HTMLElement>("[data-truncate]")!;
     element.style.fontSize="24px";scale=2;
     deliverResize(element);next();
@@ -749,7 +752,7 @@ describe("TextTruncate native verification boundaries", () => {
     unmount();expect(queries[1].listeners.size).toBe(0);
     match.mockClear();
     render(<TextTruncate mode="middle" text="plain-long-file.pdf" />);
-    next();expect(match).not.toHaveBeenCalled();
+    expect(match).not.toHaveBeenCalled();
   });
 });
 
@@ -826,12 +829,12 @@ describe("TextTruncate shared observers and batched RAF", () => {
     );
 
     expect(roInstances).toHaveLength(1);
-    expect(raf).toHaveBeenCalledTimes(1);
-    expect(addListener).toHaveBeenCalledTimes(2);
+    expect(raf).not.toHaveBeenCalled();
+    // 2 listeners from subscribeFonts + 3 from inline-measure's shared watchFontLoads,
+    // registered once across all 10 instances.
+    expect(addListener).toHaveBeenCalledTimes(5);
 
-    act(() => { frames.shift()!(0); });
-
-    // Prop updates reuse the shared observer without recreating it.
+    // Prop updates reuse the shared observer and coalesce into one RAF batch.
     rerender(
       <>
         {Array.from({ length: 10 }, (_, i) => (
@@ -840,7 +843,8 @@ describe("TextTruncate shared observers and batched RAF", () => {
       </>,
     );
     expect(roInstances).toHaveLength(1);
-    expect(raf).toHaveBeenCalledTimes(2);
+    expect(addListener).toHaveBeenCalledTimes(5);
+    expect(raf).toHaveBeenCalledTimes(1);
     act(() => { frames.shift()!(0); });
 
     unmount();
