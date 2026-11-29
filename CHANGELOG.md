@@ -4,6 +4,8 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
+## 0.6.3 - 2026-11-29
+
 ### Fixed
 
 - Freshly mounted `mode="middle"` `<TextTruncate>` instances (as well as updates to their `text`, `query`, or
