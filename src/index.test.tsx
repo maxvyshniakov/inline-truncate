@@ -830,24 +830,27 @@ describe("TextTruncate shared observers and batched RAF", () => {
 
     expect(roInstances).toHaveLength(1);
     expect(raf).not.toHaveBeenCalled();
-    // 2 listeners from subscribeFonts + 3 from inline-measure's shared watchFontLoads,
-    // registered once across all 10 instances.
-    expect(addListener).toHaveBeenCalledTimes(5);
+    const listenersAfterMount = addListener.mock.calls.length;
 
-    // Prop updates reuse the shared observer and coalesce into one RAF batch.
+    // Style-only prop updates reuse the shared observer and coalesce into one RAF batch.
     rerender(
       <>
         {Array.from({ length: 10 }, (_, i) => (
-          <TextTruncate key={i} mode="middle" className="text-sm" text={`updated-${i}-long-filename.pdf`} />
+          <TextTruncate key={i} mode="middle" className="text-sm" text={`item-${i}-long-filename.pdf`} />
         ))}
       </>,
     );
     expect(roInstances).toHaveLength(1);
-    expect(addListener).toHaveBeenCalledTimes(5);
+    expect(addListener).toHaveBeenCalledTimes(listenersAfterMount);
     expect(raf).toHaveBeenCalledTimes(1);
     act(() => { frames.shift()!(0); });
 
     unmount();
+    // Filter to inline-truncate's own subscribeFonts listeners (those removed on
+    // unmount), ignoring inline-measure's internal watchFontLoads listeners.
+    const ownAdded = addListener.mock.calls.filter(([, listener]) =>
+      removeListener.mock.calls.some(([, removed]) => removed === listener));
+    expect(ownAdded).toHaveLength(2);
     expect(removeListener).toHaveBeenCalledTimes(2);
     expect(liveResizeObservers.size).toBe(0);
   });

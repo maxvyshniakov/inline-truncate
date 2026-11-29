@@ -78,9 +78,12 @@ Measure reports for it, its scroll sizes and how a `className` merges are as wit
 `overflow: hidden`; the measured string fits the box, so nothing scrolls. An ancestor
 that clips flush with the root (`overflow: hidden` or `auto` with no inline padding)
 still clips that pixel: leave the cell at least 1px of inline room. Plain Canvas-only
-measured roots, text that is not cut yet in `middle` mode, a marker alone in a box
+measured roots, unverified `middle`-mode cuts before DOM verification, a marker alone in a box
 narrower than it, and a root between a shrinking resize and its next measurement frame
-clip flush with `overflow: hidden`.
+clip flush with `overflow: hidden`. Freshly mounted `middle`-mode instances (and updates to
+their `text`, `query`, or `ellipsis`) measure synchronously in `useLayoutEffect` before first
+paint when their container already has a positive width; highlighted and emoji cuts commit their
+Canvas selection immediately (clipping flush) and verify in the DOM on the next animation frame.
 
 Highlight colors use `--text-truncate-highlight-background` and
 `--text-truncate-highlight-foreground`, with amber and current-text defaults.

@@ -120,6 +120,8 @@ export const TextTruncate = React.memo(function TextTruncate({
     startEllipsis: boolean;
   } | null>(null);
   const [truncation, setTruncation] = React.useState(() => fullTextState(text));
+  const truncationRef = React.useRef(truncation);
+  truncationRef.current = truncation;
   const queryMatches = React.useMemo(
     () => strategy === "auto" && mode === "end" && findMatchRanges(text, query).length > 0,
     [mode, query, strategy, text],
@@ -263,16 +265,18 @@ export const TextTruncate = React.memo(function TextTruncate({
       let holdingCut = false;
       if (previousInputs) {
         resumedFromInactiveRef.current = null;
-        holdingCut = previousInputs.source === text
+        const inputsMatch = previousInputs.source === text
           && previousInputs.mode === mode
           && previousInputs.query === query
           && previousInputs.startEllipsis === startEllipsis;
+        const currentTruncation = truncationRef.current;
+        holdingCut = inputsMatch && currentTruncation.cut !== null && currentTruncation.source === text;
         // Resuming measurement after CSS took over: keep a held cut only when
         // it still belongs to these inputs so middle->end->middle does not flash
         // a frame of clipped text without an ellipsis; mark it unverified so it
         // clips flush until re-measured at the current width.
         setTruncation((previous) => {
-          const reusable = previous.cut !== null && holdingCut;
+          const reusable = previous.cut !== null && previous.source === text && inputsMatch;
           if (reusable) {
             return previous.measured || previous.verified
               ? { ...previous, measured: false, verified: false, measuredWidth: undefined }
@@ -285,8 +289,9 @@ export const TextTruncate = React.memo(function TextTruncate({
       }
       syncResolutionNeed();
       // Modes without a CSS ellipsis fallback (middle mode) measure immediately
-      // inside useLayoutEffect on fresh mount so truncation commits before
-      // first paint instead of flashing one frame of hard-clipped full text.
+      // inside useLayoutEffect on fresh mount (and when resuming without a held
+      // cut) so truncation commits before first paint instead of flashing one
+      // frame of hard-clipped full text.
       if (mode === "middle" && !holdingCut) {
         if (!measureJobImmediate(job)) {
           scheduleJob(job);
@@ -328,7 +333,13 @@ export const TextTruncate = React.memo(function TextTruncate({
     }
     if (textChanged || (queryChanged && !query?.trim())) syncResolutionNeed();
 
-    scheduleJob(job);
+    if (mode === "middle" && (textChanged || queryChanged || ellipsisChanged)) {
+      if (!measureJobImmediate(job)) {
+        scheduleJob(job);
+      }
+    } else {
+      scheduleJob(job);
+    }
     return undefined;
   }, [className, mode, query, resolvedStrategy, startEllipsis, text]);
 

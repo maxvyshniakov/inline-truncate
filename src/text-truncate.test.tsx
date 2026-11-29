@@ -323,12 +323,12 @@ describe("the truncated state", () => {
 
   it("is not claimed for a result that fit while a new text waits for its measurement", () => {
     const flush = queuedFrames(40);
-    const { container, rerender } = render(<TextTruncate mode="middle" text="short.pdf" />);
+    const { container, rerender } = render(<TextTruncate mode="end" strategy="measure" text="short.pdf" />);
     flush();
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
     expect(root.dataset.truncateState).toBeUndefined();
     const longer = "a-much-longer-file-name-than-fits-the-cell.pdf";
-    rerender(<TextTruncate mode="middle" text={longer} />);
+    rerender(<TextTruncate mode="end" strategy="measure" text={longer} />);
     expect(root.dataset.truncateState).toBeUndefined();
     expect(root.querySelector("[data-truncate-full-text]")).toBeNull();
     expect(root.textContent).toBe(longer);
@@ -425,10 +425,24 @@ describe("first-paint truncation on mount in middle mode", () => {
     expect(root.className).toContain("overflow-visible");
   });
 
-  it("batches 30 freshly mounted middle-mode instances before RAF with shared Canvas caching", () => {
+  it("batches 30 freshly mounted middle-mode instances before RAF with shared Canvas caching", async () => {
     const layout = stubMeasuredLayout(100, { queuedFrames: true, stubRect: true, stubFonts: false });
+    const measureText = vi.fn((value: string) => ({ width: value.length * 10 }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText,
+    } as unknown as CanvasRenderingContext2D);
     const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
     reads.mockClear();
+
+    // Measure 1 instance to establish the single-text Canvas call count, then
+    // flush the microtask that clears the per-commit FlushContext.
+    const single = render(<TextTruncate mode="middle" text={fileName} />);
+    const singleCalls = measureText.mock.calls.length;
+    expect(singleCalls).toBeGreaterThan(0);
+    single.unmount();
+    await Promise.resolve();
+    measureText.mockClear();
 
     const { container } = render(
       <>
@@ -444,8 +458,39 @@ describe("first-paint truncation on mount in middle mode", () => {
       expect(root.dataset.truncateState).toBe("truncated");
       expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
     }
+    expect(measureText).toHaveBeenCalledTimes(singleCalls);
     expect(layout.requestAnimationFrame).not.toHaveBeenCalled();
     expect(reads).not.toHaveBeenCalled();
+  });
+
+  it("measures immediately when resuming middle mode without a held cut", () => {
+    const layout = stubMeasuredLayout(400, { queuedFrames: true, stubRect: true, stubFonts: false });
+    const { container, rerender } = render(<TextTruncate mode="middle" strategy="measure" text={fileName} />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+    expect(root.dataset.truncateState).toBeUndefined();
+
+    // Switch to CSS, shrink the container, and resume measure: because the
+    // previous measurement fit (cut === null), there is no held cut to show,
+    // so resuming must truncate immediately before any RAF.
+    rerender(<TextTruncate mode="middle" strategy="css" text={fileName} />);
+    layout.setWidth(100);
+    rerender(<TextTruncate mode="middle" strategy="measure" text={fileName} />);
+
+    expect(root.dataset.truncateState).toBe("truncated");
+    expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
+    expect(layout.requestAnimationFrame).not.toHaveBeenCalled();
+  });
+
+  it("measures immediately when text changes on a mounted middle-mode instance", () => {
+    const layout = stubMeasuredLayout(100, { queuedFrames: true, stubRect: true, stubFonts: false });
+    const { container, rerender } = render(<TextTruncate mode="middle" text="short.pdf" />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+    expect(root.dataset.truncateState).toBeUndefined();
+
+    rerender(<TextTruncate mode="middle" text={fileName} />);
+    expect(root.dataset.truncateState).toBe("truncated");
+    expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
+    expect(layout.requestAnimationFrame).not.toHaveBeenCalled();
   });
 
   it("falls back to scheduled measurement when mounted at zero width and truncates once sized", () => {
