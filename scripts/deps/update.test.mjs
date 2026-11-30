@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { nextVersion, parseChangelog } from "@maxvyshniakov/package-kit/changelog";
+import { parseChangelog } from "@maxvyshniakov/package-kit/changelog";
 import {
   dependency,
   describePlan,
@@ -15,7 +15,13 @@ import {
   releaseUpdate,
 } from "./update.mjs";
 
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+function childEnv(extra = {}) {
+  const base = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GITHUB_")),
+  );
+  return { ...base, ...extra };
+}
+
 const manifest = (range = "^0.6.0", version = "0.6.3") => ({
   name: "inline-truncate",
   version,
@@ -63,7 +69,7 @@ test("patch within caret range updates range and plans a patch release", () => {
   assert.match(parsed.releases[0].body, /### Changed\n\n- Update inline-measure from \^0\.6\.0 to \^0\.6\.2\./);
 });
 
-test("minor across 0.x breaking range plans a minor release before 1.0 and major after 1.0", () => {
+test("minor across 0.x breaking range plans a minor release before 1.0 and refuses unattended major after 1.0", () => {
   const update = planUpdate(manifest("^0.6.0"), registryEntry("0.7.0"));
   assert.equal(update.compatible, false);
   assert.equal(update.newRange, "^0.7.0");
@@ -76,14 +82,15 @@ test("minor across 0.x breaking range plans a minor release before 1.0 and major
   assert.equal(parsed.unreleased, "");
   assert.match(parsed.releases[0].body, /### Breaking\n\n- Breaking: update inline-measure from \^0\.6\.0 to \^0\.7\.0\.\n {2}No transition period: /);
 
-  const postOne = releaseUpdate(
-    manifest("^0.6.0", "1.2.0"),
-    changelog.replace("0.6.3", "1.2.0"),
-    update,
-    "2026-11-30",
+  assert.throws(
+    () => releaseUpdate(
+      manifest("^0.6.0", "1.2.0"),
+      changelog.replace("0.6.3", "1.2.0"),
+      update,
+      "2026-11-30",
+    ),
+    /Refusing unattended major release/,
   );
-  assert.equal(postOne.level, "major");
-  assert.equal(postOne.version, "2.0.0");
 });
 
 test("downgrades, prereleases, missing versions, name mismatches, and unreleased changelogs are refused", () => {
@@ -100,54 +107,77 @@ test("downgrades, prereleases, missing versions, name mismatches, and unreleased
   );
 });
 
-test("dry-run plans files and CLI --dry-run does not mutate tracked files", () => {
-  const read = file => fs.readFileSync(path.join(repositoryRoot, file), "utf8");
-  const tracked = ["package.json", "bun.lock", "CHANGELOG.md"];
-  const before = Object.fromEntries(tracked.map(file => [file, read(file)]));
-  const currentManifest = JSON.parse(before["package.json"]);
-  const [major, minor] = currentManifest.dependencies[dependency].slice(1).split(".").map(Number);
-  const newer = `${major}.${minor + 1}.0`;
-  const releasedChangelog = changelog.replace("0.6.3", currentManifest.version);
-  const readFixture = file => (file === "CHANGELOG.md" ? releasedChangelog : read(file));
-
-  const plan = planDependencyUpdate(readFixture, registryEntry(newer), "2026-11-30");
-  assert.equal(plan.level, "minor");
-  assert.equal(plan.version, nextVersion(currentManifest.version, "minor"));
-  assert.equal(JSON.parse(plan.files["package.json"]).dependencies[dependency], `^${newer}`);
-  assert.equal(JSON.parse(plan.files["package.json"]).version, plan.version);
-  assert.match(describePlan(plan), new RegExp(`inline-measure: ${major}\\.${minor}\\.\\d+ → ${newer}, range \\^${major}\\.${minor}\\.\\d+ → \\^${newer} \\(incompatible\\)`));
-  assert.match(describePlan(plan), new RegExp(`inline-truncate ${currentManifest.version} → ${plan.version} \\(minor\\)`));
-
-  for (const file of tracked) {
-    assert.equal(read(file), before[file], `${file} changed during planDependencyUpdate`);
-  }
-
-  // Also test the CLI entrypoint with --dry-run against an isolated temp repo and mock registry.
+test("dry-run plans files on isolated fixtures and CLI --dry-run does not mutate files", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "deps-dry-run-"));
   try {
     const pkgPath = path.join(directory, "package.json");
     const clPath = path.join(directory, "CHANGELOG.md");
+    const lockPath = path.join(directory, "bun.lock");
     fs.writeFileSync(pkgPath, `${JSON.stringify(manifest("^0.6.0", "0.6.3"), null, 2)}\n`);
     fs.writeFileSync(clPath, changelog);
-    const pkgBefore = fs.readFileSync(pkgPath, "utf8");
-    const clBefore = fs.readFileSync(clPath, "utf8");
+    fs.writeFileSync(lockPath, "initial\n");
+    const read = file => fs.readFileSync(path.join(directory, file), "utf8");
+    const pkgBefore = read("package.json");
+    const clBefore = read("CHANGELOG.md");
+    const lockBefore = read("bun.lock");
+
+    const plan = planDependencyUpdate(read, registryEntry("0.7.0"), "2026-11-30");
+    assert.equal(plan.level, "minor");
+    assert.equal(plan.version, "0.7.0");
+    assert.equal(JSON.parse(plan.files["package.json"]).dependencies[dependency], "^0.7.0");
+    assert.equal(JSON.parse(plan.files["package.json"]).version, "0.7.0");
+    assert.match(describePlan(plan), /inline-measure: 0\.6\.0 → 0\.7\.0, range \^0\.6\.0 → \^0\.7\.0 \(incompatible\)/);
+    assert.match(describePlan(plan), /inline-truncate 0\.6\.3 → 0\.7\.0 \(minor\)/);
+
     const script = fileURLToPath(new URL("./update.mjs", import.meta.url));
     const run = spawnSync(process.execPath, [script, "--dry-run"], {
       cwd: directory,
-      env: {
-        ...process.env,
+      env: childEnv({
         DEPS_UPDATE_ROOT: directory,
         DEPS_UPDATE_METADATA_JSON: JSON.stringify(registryEntry("0.7.0")),
         DEPS_UPDATE_DATE: "2026-11-30",
-      },
+      }),
       encoding: "utf8",
     });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /Dry run, nothing written:/);
     assert.match(run.stdout, /inline-measure: 0\.6\.0 → 0\.7\.0/);
     assert.match(run.stdout, /inline-truncate 0\.6\.3 → 0\.7\.0 \(minor\)/);
-    assert.equal(fs.readFileSync(pkgPath, "utf8"), pkgBefore);
-    assert.equal(fs.readFileSync(clPath, "utf8"), clBefore);
+    assert.equal(read("package.json"), pkgBefore);
+    assert.equal(read("CHANGELOG.md"), clBefore);
+    assert.equal(read("bun.lock"), lockBefore);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("CLI --dry-run prints the planned update and exits 0 when ## Unreleased has entries", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "deps-dry-run-unreleased-"));
+  try {
+    const pkgPath = path.join(directory, "package.json");
+    const clPath = path.join(directory, "CHANGELOG.md");
+    const unreleasedChangelog = changelog.replace(
+      "## Unreleased",
+      "## Unreleased\n\n### Changed\n\n- Pending change on dev.",
+    );
+    fs.writeFileSync(pkgPath, `${JSON.stringify(manifest("^0.6.0", "0.6.3"), null, 2)}\n`);
+    fs.writeFileSync(clPath, unreleasedChangelog);
+    const script = fileURLToPath(new URL("./update.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, [script, "--dry-run"], {
+      cwd: directory,
+      env: childEnv({
+        DEPS_UPDATE_ROOT: directory,
+        DEPS_UPDATE_METADATA_JSON: JSON.stringify(registryEntry("0.6.1")),
+        DEPS_UPDATE_DATE: "2026-11-30",
+      }),
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /Dry run, nothing written:/);
+    assert.match(run.stdout, /inline-measure: 0\.6\.0 → 0\.6\.1/);
+    assert.match(run.stdout, /inline-truncate 0\.6\.3 → 0\.6\.4 \(patch\)/);
+    assert.match(run.stdout, /unreleased entries; a non-dry-run update will refuse/i);
+    assert.equal(fs.readFileSync(clPath, "utf8"), unreleasedChangelog);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -178,7 +208,7 @@ test("promotion fast-forwards main and dev, dispatches release-npm, and aborts c
       `#!${process.execPath}\nconst fs=require('node:fs');fs.appendFileSync(process.env.REQUEST_LOG,JSON.stringify(process.argv.slice(2))+'\\n');if(process.argv[2]==='run')console.log('[]');\n`,
       { mode: 0o755 },
     );
-    const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, REQUEST_LOG: requestLog };
+    const env = childEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}`, REQUEST_LOG: requestLog });
     const gitAt = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     gitAt(directory, "init", "--bare", remote);
     gitAt(directory, "clone", remote, checkout);
@@ -196,11 +226,17 @@ test("promotion fast-forwards main and dev, dispatches release-npm, and aborts c
     const initial = git("rev-parse", "HEAD");
 
     const script = fileURLToPath(new URL("./promote.mjs", import.meta.url));
-    const promote = changed => spawnSync(process.execPath, [script], {
+    const promote = (changed, extraArgs = [], extraEnv = {}) => spawnSync(process.execPath, [script, ...extraArgs], {
       cwd: checkout,
-      env: { ...env, DEPENDENCY_UPDATE_CHANGED: String(changed) },
+      env: { ...env, DEPENDENCY_UPDATE_CHANGED: String(changed), ...extraEnv },
       encoding: "utf8",
     });
+
+    // Early branch check passes when dev and main match.
+    const outputFile = path.join(directory, "github-output.txt");
+    const branchesOk = promote(false, ["--check-branches"], { GITHUB_OUTPUT: outputFile });
+    assert.equal(branchesOk.status, 0, branchesOk.stderr);
+    assert.equal(fs.readFileSync(outputFile, "utf8").trim(), "dev_ahead=false");
 
     // Rejects unexpected modified source file.
     fs.writeFileSync(path.join(checkout, "unexpected.txt"), "bad\n");
@@ -226,13 +262,32 @@ test("promotion fast-forwards main and dev, dispatches release-npm, and aborts c
     assert.equal(promote(false).status, 0);
     assert.equal(git("rev-parse", "HEAD"), promoted);
 
-    // Concurrent push to main aborts promotion cleanly without force-pushing.
+    // When dev is ahead of main, --check-branches flags dev_ahead=true and promote skips cleanly.
+    const devTree = git("rev-parse", "HEAD^{tree}");
+    const devAhead = git("commit-tree", devTree, "-p", promoted, "-m", "Unreleased work on dev");
+    git("push", "origin", `${devAhead}:refs/heads/dev`);
+    const outputAhead = path.join(directory, "github-output-ahead.txt");
+    const branchesAhead = promote(false, ["--check-branches"], { GITHUB_OUTPUT: outputAhead });
+    assert.equal(branchesAhead.status, 0, branchesAhead.stderr);
+    assert.equal(fs.readFileSync(outputAhead, "utf8").trim(), "dev_ahead=true");
+    assert.match(branchesAhead.stdout, /origin\/dev .* is ahead of origin\/main/);
+
+    const requestsBefore = fs.readFileSync(requestLog, "utf8");
+    fs.writeFileSync(path.join(checkout, "package.json"), `${JSON.stringify(manifest("^0.6.2", "0.6.5"), null, 2)}\n`);
+    fs.appendFileSync(path.join(checkout, "bun.lock"), "dev-ahead\n");
+    const skipped = promote(true);
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.match(skipped.stdout, /Skipping promotion: origin\/dev .* is ahead of origin\/main/);
+    assert.equal(git("rev-parse", "HEAD"), promoted);
+    assert.equal(gitAt(remote, "rev-parse", "main"), promoted);
+    assert.equal(gitAt(remote, "rev-parse", "dev"), devAhead);
+    assert.equal(fs.readFileSync(requestLog, "utf8"), requestsBefore);
+
+    // Concurrent push to both main and dev aborts promotion cleanly without force-pushing.
     const tree = git("rev-parse", "HEAD^{tree}");
-    const concurrent = git("commit-tree", tree, "-p", promoted, "-m", "Concurrent change");
+    const concurrent = git("commit-tree", tree, "-p", devAhead, "-m", "Concurrent change");
     git("push", "origin", `${concurrent}:refs/heads/main`);
     git("push", "origin", `${concurrent}:refs/heads/dev`);
-    fs.writeFileSync(path.join(checkout, "package.json"), `${JSON.stringify(manifest("^0.6.2", "0.6.5"), null, 2)}\n`);
-    fs.appendFileSync(path.join(checkout, "bun.lock"), "next\n");
     const rejected = promote(true);
     assert.notEqual(rejected.status, 0);
     assert.equal(gitAt(remote, "rev-parse", "main"), concurrent);

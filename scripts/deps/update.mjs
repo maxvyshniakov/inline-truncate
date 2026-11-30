@@ -12,10 +12,10 @@ import {
   parseVersion,
   satisfiesCaret,
 } from "@maxvyshniakov/package-kit/changelog";
-import { cutRelease } from "@maxvyshniakov/package-kit/release";
+import { cutRelease, today } from "@maxvyshniakov/package-kit/release";
+export { commitMarker } from "./promote.mjs";
 
 export const dependency = "inline-measure";
-export const commitMarker = "Dependency-Update: true";
 
 const defaultRoot = fileURLToPath(new URL("../..", import.meta.url));
 const paths = {
@@ -64,29 +64,44 @@ function changelogEntry(update) {
       + `  No transition period: inline-truncate builds against one ${update.name} range at a time, and the release outside the old range is the one it now uses.`;
 }
 
-export function releaseUpdate(manifest, changelog, update, date) {
+export function releaseUpdate(manifest, changelog, update, date, { allowUnreleased = false } = {}) {
   const parsed = parseChangelog(changelog);
-  if (parsed.errors.length || parsed.unreleased.trim()) {
+  if (parsed.errors.length) {
     throw new Error("Expected a released, valid inline-truncate changelog");
   }
-  const level = update.compatible
-    ? "patch"
-    : (parseVersion(manifest.version)[0] === 0 ? "minor" : "major");
+  const hasUnreleased = Boolean(parsed.unreleased.trim());
+  if (hasUnreleased && !allowUnreleased) {
+    throw new Error("Expected a released, valid inline-truncate changelog");
+  }
+  if (!update.compatible && parseVersion(manifest.version)[0] >= 1) {
+    throw new Error(
+      `Refusing unattended major release for incompatible ${update.name} update (${update.range} → ${update.newRange}) after 1.0.0`,
+    );
+  }
+  const level = update.compatible ? "patch" : "minor";
   const version = nextVersion(manifest.version, level);
+  if (hasUnreleased) {
+    return {
+      level,
+      version,
+      changelog: null,
+      blocked: "CHANGELOG.md has unreleased entries; a non-dry-run update will refuse until they are released.",
+    };
+  }
   const heading = update.compatible ? "Changed" : "Breaking";
   const section = `### ${heading}\n\n${changelogEntry(update)}`;
   const unreleased = changelog.replace("## Unreleased", `## Unreleased\n\n${section}`);
-  return { level, version, changelog: cutRelease(unreleased, { version, date }) };
+  return { level, version, changelog: cutRelease(unreleased, { version, date }), blocked: null };
 }
 
 // Computes every file the update changes without writing anything; bun.lock
 // follows from `bun install` once these are written.
-export function planDependencyUpdate(read, metadata, date) {
+export function planDependencyUpdate(read, metadata, date, { allowUnreleased = false } = {}) {
   const manifest = JSON.parse(read(paths.manifest));
   const from = manifest.version;
   const update = planUpdate(manifest, metadata);
   if (!update) return { update: null, from, files: {} };
-  const release = releaseUpdate(manifest, read(paths.changelog), update, date);
+  const release = releaseUpdate(manifest, read(paths.changelog), update, date, { allowUnreleased });
   const nextManifest = {
     ...manifest,
     version: release.version,
@@ -100,20 +115,25 @@ export function planDependencyUpdate(read, metadata, date) {
     from,
     level: release.level,
     version: release.version,
-    files: {
-      [paths.manifest]: `${JSON.stringify(nextManifest, null, 2)}\n`,
-      [paths.changelog]: release.changelog,
-    },
+    blocked: release.blocked,
+    files: release.blocked
+      ? {}
+      : {
+          [paths.manifest]: `${JSON.stringify(nextManifest, null, 2)}\n`,
+          [paths.changelog]: release.changelog,
+        },
   };
 }
 
 export function describePlan(plan) {
   if (!plan.update) return `${dependency} is already current.`;
   const { update } = plan;
-  return [
+  const lines = [
     `${update.name}: ${update.from} → ${update.version}, range ${update.range} → ${update.newRange}${update.compatible ? "" : " (incompatible)"}`,
     `inline-truncate ${plan.from} → ${plan.version} (${plan.level})`,
-  ].join("\n");
+  ];
+  if (plan.blocked) lines.push(`Note: ${plan.blocked}`);
+  return lines.join("\n");
 }
 
 export async function readRegistry(name, fetcher = fetch) {
@@ -127,13 +147,13 @@ export async function readRegistry(name, fetcher = fetch) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const dryRun = process.argv.includes("--dry-run");
   const root = process.env.DEPS_UPDATE_ROOT ? path.resolve(process.env.DEPS_UPDATE_ROOT) : defaultRoot;
-  const date = process.env.DEPS_UPDATE_DATE || new Date().toISOString().slice(0, 10);
+  const date = process.env.DEPS_UPDATE_DATE || today();
   const read = file => fs.readFileSync(path.join(root, file), "utf8");
   const write = (file, value) => fs.writeFileSync(path.join(root, file), value);
   const metadata = process.env.DEPS_UPDATE_METADATA_JSON
     ? JSON.parse(process.env.DEPS_UPDATE_METADATA_JSON)
     : await readRegistry(dependency);
-  const plan = planDependencyUpdate(read, metadata, date);
+  const plan = planDependencyUpdate(read, metadata, date, { allowUnreleased: dryRun });
   const summary = describePlan(plan);
   if (dryRun) {
     console.log(`Dry run, nothing written:\n${summary}`);

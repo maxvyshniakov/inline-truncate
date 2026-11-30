@@ -2,13 +2,13 @@ name: Update dependencies
 on:
   workflow_dispatch:
   repository_dispatch:
+    types: [dependency-published]
   schedule:
     # Daily fallback: publishing inline-measure can also trigger this workflow
-    # immediately via repository_dispatch or workflow_dispatch.
+    # immediately via workflow_dispatch (package-kit notify) or repository_dispatch.
     - cron: '17 3 * * *'
 permissions:
-  contents: write
-  actions: write
+  contents: read
 concurrency:
   group: dependency-updates
   cancel-in-progress: false
@@ -17,21 +17,33 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+      dev_ahead: ${{ steps.branches.outputs.dev_ahead }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
-      - uses: maxvyshniakov/package-kit/actions/setup-bun@v1.2.2
-      - run: bun install --frozen-lockfile
-      - id: update
+          persist-credentials: false
+      - id: branches
+        name: Check whether dev is ahead of main
+        run: node scripts/deps/promote.mjs --check-branches
+      - if: steps.branches.outputs.dev_ahead != 'true'
+        uses: maxvyshniakov/package-kit/actions/setup-bun@v1.2.2
+      - if: steps.branches.outputs.dev_ahead != 'true'
+        run: bun install --frozen-lockfile
+      - if: steps.branches.outputs.dev_ahead != 'true'
+        id: update
         run: bun run deps:update
-      - if: steps.update.outputs.changed == 'true'
+      - if: steps.branches.outputs.dev_ahead != 'true' && steps.update.outputs.changed == 'true'
         run: bun run verify -- --release
-      - if: steps.update.outputs.changed == 'true'
+      - if: steps.branches.outputs.dev_ahead != 'true' && steps.update.outputs.changed == 'true'
         name: Install Playwright browsers
         run: bunx playwright install --with-deps chromium firefox webkit
-      - if: steps.update.outputs.changed == 'true'
+      - if: steps.branches.outputs.dev_ahead != 'true' && steps.update.outputs.changed == 'true'
         name: Browser correctness and accessibility (Chromium, Firefox, WebKit)
         env:
           TMPDIR: /tmp
@@ -41,10 +53,40 @@ jobs:
             timeout --kill-after=10 240 bun run check:a11y:engine -- --browser="$engine"
             timeout --kill-after=10 240 bun run check:a11y:pointer -- --browser="$engine"
           done
+      - if: steps.branches.outputs.dev_ahead != 'true' && steps.update.outputs.changed == 'true'
+        name: Upload checked dependency update files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-update-files
+          retention-days: 1
+          path: |
+            package.json
+            bun.lock
+            CHANGELOG.md
+  promote:
+    needs: update
+    if: github.ref == 'refs/heads/main' && needs.update.outputs.dev_ahead != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - if: needs.update.outputs.changed == 'true'
+        name: Download checked dependency update files
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: dependency-update-files
+          path: .
       - name: Commit checked dependencies and request publication
         # GITHUB_TOKEN pushes do not trigger push workflows. Dispatch release-npm.yml
         # explicitly after fast-forwarding main and dev; also retries a missed dispatch.
+        # Runs without bun install or any package code execution.
         run: node scripts/deps/promote.mjs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEPENDENCY_UPDATE_CHANGED: ${{ steps.update.outputs.changed }}
+          DEPENDENCY_UPDATE_CHANGED: ${{ needs.update.outputs.changed }}

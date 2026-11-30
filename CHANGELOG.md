@@ -4,11 +4,14 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
-### Changed
+### Breaking
 
-- Depends on `inline-measure` `^0.6.0` (was `^0.5.1`), which adopts `linebreak` `^2.0.0` (removing `linebreak` 1.x and
-  `pako` from the dependency tree). Consumers installing `inline-measure` `^0.6.0` alongside `inline-truncate` now share
-  a single copy and its measurement caches (inline-truncate#12).
+- Breaking: depends on `inline-measure` `^0.6.0` (was `^0.5.1`), which adopts `linebreak` `^2.0.0` (removing `linebreak`
+  1.x and `pako` from the dependency tree). Consumers installing `inline-measure` `^0.6.0` alongside `inline-truncate`
+  now share a single copy and its measurement caches; applications that install `inline-measure` `^0.5` themselves get a
+  second copy until they move to `^0.6` (inline-truncate#12).
+  No transition period: `inline-truncate` builds against one `inline-measure` range at a time, and `^0.6.0` is outside
+  the previous `^0.5.1` caret range.
 
 ## 0.6.3 - 2026-11-29
 

@@ -15,7 +15,9 @@
 - `dev`: `lanefather promote <sha>`, with `<sha>` from `git rev-parse HEAD`. Push a SHA, never `HEAD` or a branch by name.
 - `dev` and `main`: `lanefather promote <sha> --ship`.
 - promote takes the landing lock that `.githooks/reference-transaction` requires of agent sessions, pushes the SHA and
-  fast-forwards the local branches. Never use a bare `git push` to `dev` or `main`, and never force-push.
+  fast-forwards the local branches. Never use a bare `git push` to `dev` or `main` from local or agent sessions, and
+  never force-push (the GitHub Actions dependency-update workflow's `promote` job fast-forwards both branches atomically
+  in CI; see Automated dependency updates below).
 - Landing a task branch: rebase onto `origin/dev`, push the tip.
 - Standing permission (owner, 2026-11-24): an orchestrator pushes a green batch with every review resolved to `dev`
   without asking, and reports it in one line. `main`, a release and a publication to npmjs.org
@@ -29,10 +31,31 @@
   pull requests into `main`. A manual run on `dev` or a branch runs without it, so Unreleased entries pass.
 - Find the run: `gh run list --workflow check.yml --commit <sha>`.
 - A push to `dev` is finished when the hook passed and `git ls-remote origin dev` shows the SHA. A push to `main` is
-  finished when Library checks has a final result on it.
+  finished when Library checks has a final result on it (for the dependency-update workflow, whose `GITHUB_TOKEN` push
+  does not start `check.yml`, checks already ran before promotion and `release-npm.yml`'s `check` job runs
+  `verify --release` before publishing).
+
+## Automated dependency updates
+- `.github/workflows/update-dependencies.yml` ("Update dependencies") runs on `workflow_dispatch` (triggered by
+  `inline-measure`'s `package-kit notify` on release), `repository_dispatch` (`types: [dependency-published]`), and a
+  daily schedule on `main`.
+- `bun run deps:update` (`scripts/deps/update.mjs`) reads `inline-measure` `latest` from npmjs.org, updates
+  `package.json`, `bun.lock` and `CHANGELOG.md`, and cuts a release commit: `patch` for in-range updates, or pre-1.0
+  `minor` (`### Breaking`) for out-of-range `0.x` updates. Post-1.0 incompatible (`major`) updates are refused so major
+  releases remain owner-driven. `bun run deps:update -- --dry-run` prints the planned update without writing files, even
+  when `## Unreleased` has entries.
+- Before installing or running checks, the workflow checks whether `origin/dev` is ahead of `origin/main`
+  (`node scripts/deps/promote.mjs --check-branches`). When `dev` is ahead, the run stops cleanly without mutating
+  branches so `origin/main` always stays an ancestor of `origin/dev`.
+- Job separation: the `update` job runs `bun install`, `deps:update`, `verify --release` and the Playwright browser
+  checks with `contents: read` and `persist-credentials: false`, then uploads only `package.json`, `bun.lock` and
+  `CHANGELOG.md`. Only the separate `promote` job (no `bun install`, no package code execution) holds `contents: write`
+  and `actions: write`, runs `node scripts/deps/promote.mjs` to re-check `dev` vs `main`, commits with the
+  `Dependency-Update: true` trailer, fast-forwards `main` and `dev` atomically without force-pushing, and dispatches
+  `release-npm.yml` for `main`.
 
 ## Release
-- Standing permission (owner, 2026-11-24): agents release and publish a patch or minor of the package in `docs/agents/hooks.json` `release_standing` without asking, once the release gate passed on the commit and every review is resolved, with the plain commands below, each alone, from the repository root. A major or breaking change, a first publication, and visibility, access or Pages changes stay the owner's command each time. The guard reads the opt-in from `main`, so it applies from the first release after this file lands there.
+- Standing permission (owner, 2026-11-24): agents release and publish a patch or minor of the package in `docs/agents/hooks.json` `release_standing` without asking, once the release gate passed on the commit and every review is resolved, with the plain commands below, each alone, from the repository root. A major or breaking change (except automated pre-1.0 `inline-measure` dependency updates via `update-dependencies.yml`), a first publication, and visibility, access or Pages changes stay the owner's command each time. The guard reads the opt-in from `main`, so it applies from the first release after this file lands there.
 - Rules: [docs/VERSIONING.md](../VERSIONING.md). Cut right before pushing to `main`: `bun run release -- <patch|minor|major>`.
 - Publish from GitHub Actions, after the release commit is on `origin/main`:
   `gh workflow run release-npm.yml --ref main`. Its `check` job runs `verify --release`; its `publish` job (the only
