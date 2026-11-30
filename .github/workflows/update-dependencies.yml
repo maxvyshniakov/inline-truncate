@@ -1,0 +1,50 @@
+name: Update dependencies
+on:
+  workflow_dispatch:
+  repository_dispatch:
+  schedule:
+    # Daily fallback: publishing inline-measure can also trigger this workflow
+    # immediately via repository_dispatch or workflow_dispatch.
+    - cron: '17 3 * * *'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: dependency-updates
+  cancel-in-progress: false
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: maxvyshniakov/package-kit/actions/setup-bun@v1.2.2
+      - run: bun install --frozen-lockfile
+      - id: update
+        run: bun run deps:update
+      - if: steps.update.outputs.changed == 'true'
+        run: bun run verify -- --release
+      - if: steps.update.outputs.changed == 'true'
+        name: Install Playwright browsers
+        run: bunx playwright install --with-deps chromium firefox webkit
+      - if: steps.update.outputs.changed == 'true'
+        name: Browser correctness and accessibility (Chromium, Firefox, WebKit)
+        env:
+          TMPDIR: /tmp
+        run: |
+          for engine in chromium firefox webkit; do
+            timeout --kill-after=10 240 bun run check:browser:engine -- --browser="$engine"
+            timeout --kill-after=10 240 bun run check:a11y:engine -- --browser="$engine"
+            timeout --kill-after=10 240 bun run check:a11y:pointer -- --browser="$engine"
+          done
+      - name: Commit checked dependencies and request publication
+        # GITHUB_TOKEN pushes do not trigger push workflows. Dispatch release-npm.yml
+        # explicitly after fast-forwarding main and dev; also retries a missed dispatch.
+        run: node scripts/deps/promote.mjs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPENDENCY_UPDATE_CHANGED: ${{ steps.update.outputs.changed }}
