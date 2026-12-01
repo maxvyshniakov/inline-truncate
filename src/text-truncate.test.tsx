@@ -508,3 +508,68 @@ describe("first-paint truncation on mount in middle mode", () => {
     expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
   });
 });
+
+describe("subpixel fit boundaries", () => {
+  it("uses ResizeObserver subpixel contentBoxSize when clientWidth rounds down", () => {
+    const layout = stubMeasuredLayout(43, { queuedFrames: true, stubFonts: false });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText: (value: string) => ({ width: value === "Sofas" ? 42.96 : value.length * 8 }),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-truncate")) return { width: 43, height: 24 } as DOMRect;
+      return { width: this.textContent === "Sofas" ? 43.21875 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
+    });
+
+    const { container } = render(<TextTruncate mode="end" ellipsis="start" text="Sofas" query="of" />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+
+    layout.deliverResize(root, 43.21875);
+    layout.flush();
+
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe("Sofas");
+    expect(root.className).toContain("overflow-visible");
+  });
+
+  it("reads exact subpixel content width before ResizeObserver fires and keeps fitting text uncut", () => {
+    const layout = stubMeasuredLayout(43, { queuedFrames: true, stubFonts: false });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText: (value: string) => ({ width: value === "Sofas" ? 42.96 : value.length * 8 }),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-truncate")) return { width: 43.21875, height: 24 } as DOMRect;
+      return { width: this.textContent === "Sofas" ? 43.21875 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
+    });
+
+    const { container } = render(<TextTruncate mode="end" ellipsis="start" text="Sofas" query="of" />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+
+    layout.flush();
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe("Sofas");
+    expect(root.className).toContain("overflow-visible");
+  });
+
+  it("verifies uncut text in DOM when Canvas measures slightly wider than highlighted DOM shaping", () => {
+    const layout = stubMeasuredLayout(177, { queuedFrames: true, stubFonts: false });
+    const full = "Lomboc boat bookcase";
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText: (value: string) => ({ width: value === full ? 177.4140625 : value.length * 8 }),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-truncate")) return { width: 177.265625, height: 24 } as DOMRect;
+      return { width: this.textContent === full ? 177.265625 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
+    });
+
+    const { container } = render(<TextTruncate mode="end" text={full} query="as" />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+
+    layout.flush();
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe(full);
+    expect(root.className).toContain("overflow-visible");
+  });
+});

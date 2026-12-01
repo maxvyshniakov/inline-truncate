@@ -155,6 +155,7 @@ export const TextTruncate = React.memo(function TextTruncate({
       lastHasMatch: false,
       completedWidth: undefined,
       renderedWidth: undefined,
+      observedContentWidth: undefined,
       horizontalPadding: 0,
       widths: new BoundedWidthCache(),
       verifiedWidths: new BoundedWidthCache(),
@@ -168,9 +169,19 @@ export const TextTruncate = React.memo(function TextTruncate({
       }
     };
 
-    const onResize = () => {
+    const onResize = (entry?: ResizeObserverEntry) => {
+      const boxSize = entry?.contentBoxSize;
+      const inlineSize = Array.isArray(boxSize)
+        ? boxSize[0]?.inlineSize
+        : (boxSize as ResizeObserverSize | undefined)?.inlineSize;
+      const observed = typeof inlineSize === "number" && Number.isFinite(inlineSize) && inlineSize > 0
+        ? inlineSize
+        : (typeof entry?.contentRect?.width === "number" && Number.isFinite(entry.contentRect.width) && entry.contentRect.width > 0
+          ? entry.contentRect.width
+          : undefined);
+      job.observedContentWidth = observed;
       const targetWidth = job.renderedWidth ?? job.completedWidth;
-      if (targetWidth !== undefined && estimateContentWidth(element, job.horizontalPadding) < targetWidth) {
+      if (targetWidth !== undefined && estimateContentWidth(element, job.horizontalPadding, observed) < targetWidth) {
         clipUntilMeasured();
       }
       scheduleJob(job);
@@ -239,7 +250,7 @@ export const TextTruncate = React.memo(function TextTruncate({
     const { job } = entry;
     job.renderedWidth = truncation.measured ? truncation.measuredWidth : undefined;
     if (job.clipOverride && truncation.measured
-      && (job.renderedWidth === undefined || estimateContentWidth(job.element, job.horizontalPadding) >= job.renderedWidth)) {
+      && (job.renderedWidth === undefined || estimateContentWidth(job.element, job.horizontalPadding, job.observedContentWidth) >= job.renderedWidth)) {
       job.element.style.overflow = "";
       job.clipOverride = false;
     }

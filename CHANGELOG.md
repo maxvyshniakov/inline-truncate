@@ -13,6 +13,13 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
   No transition period: `inline-truncate` builds against one `inline-measure` range at a time, and `^0.6.0` is outside
   the previous `^0.5.1` caret range.
 
+### Fixed
+
+- Measured `<TextTruncate>` instances now preserve subpixel content-box widths (from `ResizeObserver` `contentBoxSize`
+  and, before the first observer callback, from `getBoundingClientRect()` within `clientWidth`'s 0.5px rounding band)
+  and verify uncut text in the DOM when Canvas measures slightly wider than the box, preventing false truncation in
+  `max-content` and subpixel-sized containers under WebKit (inline-truncate#13).
+
 ## 0.6.3 - 2026-11-29
 
 ### Fixed

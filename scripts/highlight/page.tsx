@@ -84,11 +84,14 @@ async function show(cases: Case[]) {
     const visible = element.querySelector(":scope > [data-truncate-visible]") ?? element;
     const referenceCell = document.querySelector<HTMLElement>(`[data-reference="${CSS.escape(id)}"]`);
     const reference = referenceCell?.firstElementChild as HTMLElement | undefined;
+    const borderLeft = parseFloat(style.borderLeftWidth);
+    const borderRight = parseFloat(style.borderRightWidth);
     return {
       id,
       root: rootBox,
       // The box the text is laid out in.
-      content: { left: rootBox.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft), right: rootBox.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight) },
+      content: { left: rootBox.left + borderLeft + parseFloat(style.paddingLeft), right: rootBox.right - borderRight - parseFloat(style.paddingRight) },
+      border: { left: borderLeft, right: borderRight },
       cell: box(cell),
       direction: style.direction,
       strategy: element.dataset.truncateStrategy,

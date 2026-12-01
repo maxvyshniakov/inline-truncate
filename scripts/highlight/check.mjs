@@ -71,8 +71,14 @@ function paint(image, cell) {
   const top = cell.matches.length ? Math.min(...cell.matches.map((match) => px(match.top))) : px(cell.root.top) + 2;
   const bottom = cell.matches.length ? Math.max(...cell.matches.map((match) => px(match.bottom))) - 1 : px(cell.root.bottom) - 2;
   const left = Math.max(0, px(cell.root.left) - 8), right = Math.min(image.width - 1, px(cell.root.right) + 8);
+  const borderLeft = cell.border?.left ?? 0, borderRight = cell.border?.right ?? 0;
+  const isBorderX = (x) =>
+    (borderLeft > 0 && x >= px(cell.root.left) && x < px(cell.root.left + borderLeft))
+    || (borderRight > 0 && x >= px(cell.root.right - borderRight) && x < px(cell.root.right));
   let lightOnHighlight = 0;
   for (let x = left; x <= right; x++) {
+    // A light left/right border overlapped by a highlight's 1px box-shadow is not text on the highlight.
+    if (isBorderX(x)) continue;
     let hasYellow = false, hasLight = false;
     for (let y = top; y <= bottom; y++) {
       const p = image.pixel(x, y);
