@@ -510,51 +510,141 @@ describe("first-paint truncation on mount in middle mode", () => {
 });
 
 describe("subpixel fit boundaries", () => {
-  it("uses ResizeObserver subpixel contentBoxSize when clientWidth rounds down", () => {
+  function mockComputedBox(
+    root: HTMLElement,
+    box: {
+      width: string;
+      boxSizing?: string;
+      paddingLeft?: string;
+      paddingRight?: string;
+      borderLeftWidth?: string;
+      borderRightWidth?: string;
+    },
+  ) {
+    const nativeGetComputedStyle = window.getComputedStyle.bind(window);
+    return vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = nativeGetComputedStyle(el, pseudo);
+      if (el !== root) return style;
+      return new Proxy(style, {
+        get(target, prop, receiver) {
+          if (prop === "width") return box.width;
+          if (prop === "boxSizing" && box.boxSizing !== undefined) return box.boxSizing;
+          if (prop === "paddingLeft" && box.paddingLeft !== undefined) return box.paddingLeft;
+          if (prop === "paddingRight" && box.paddingRight !== undefined) return box.paddingRight;
+          if (prop === "borderLeftWidth" && box.borderLeftWidth !== undefined) return box.borderLeftWidth;
+          if (prop === "borderRightWidth" && box.borderRightWidth !== undefined) return box.borderRightWidth;
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    });
+  }
+
+  it("resolves exact subpixel width from computedStyle.width with no second commit after ResizeObserver delivery", () => {
     const layout = stubMeasuredLayout(43, { queuedFrames: true, stubFonts: false });
+    const measureText = vi.fn((value: string) => ({ width: value === "Sofas" ? 42.96 : value.length * 8 }));
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
       font: "",
-      measureText: (value: string) => ({ width: value === "Sofas" ? 42.96 : value.length * 8 }),
+      measureText,
     } as unknown as CanvasRenderingContext2D);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute("data-truncate")) return { width: 43, height: 24 } as DOMRect;
       return { width: this.textContent === "Sofas" ? 43.21875 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
     });
 
-    const { container } = render(<TextTruncate mode="end" ellipsis="start" text="Sofas" query="of" />);
+    let commits = 0;
+    const { container } = render(
+      <React.Profiler id="subpixel-ro" onRender={() => { commits += 1; }}>
+        <TextTruncate mode="end" ellipsis="start" text="Sofas" query="of" />
+      </React.Profiler>,
+    );
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
-
-    layout.deliverResize(root, 43.21875);
-    layout.flush();
-
-    expect(root.dataset.truncateState).toBeUndefined();
-    expect(root.textContent).toBe("Sofas");
-    expect(root.className).toContain("overflow-visible");
-  });
-
-  it("reads exact subpixel content width before ResizeObserver fires and keeps fitting text uncut", () => {
-    const layout = stubMeasuredLayout(43, { queuedFrames: true, stubFonts: false });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText: (value: string) => ({ width: value === "Sofas" ? 42.96 : value.length * 8 }),
-    } as unknown as CanvasRenderingContext2D);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.hasAttribute("data-truncate")) return { width: 43.21875, height: 24 } as DOMRect;
-      return { width: this.textContent === "Sofas" ? 43.21875 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
-    });
-
-    const { container } = render(<TextTruncate mode="end" ellipsis="start" text="Sofas" query="of" />);
-    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+    mockComputedBox(root, { width: "43.21875px" });
 
     layout.flush();
     expect(root.dataset.truncateState).toBeUndefined();
     expect(root.textContent).toBe("Sofas");
     expect(root.className).toContain("overflow-visible");
+
+    const commitsAfterInitial = commits;
+    const canvasCallsAfterInitial = measureText.mock.calls.length;
+
+    // A follow-up ResizeObserver delivery at the same fractional width must
+    // neither re-measure nor trigger a second React commit, and must not leave
+    // an inline overflow:hidden clip behind.
+    layout.deliverResize(root);
+    layout.flush();
+
+    expect(commits).toBe(commitsAfterInitial);
+    expect(measureText).toHaveBeenCalledTimes(canvasCallsAfterInitial);
+    expect(root.style.overflow).toBe("");
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.className).toContain("overflow-visible");
   });
 
-  it("verifies uncut text in DOM when Canvas measures slightly wider than highlighted DOM shaping", () => {
+  it("re-reads live computedStyle.width on end-mode query change in max-content without ResizeObserver", () => {
     const layout = stubMeasuredLayout(177, { queuedFrames: true, stubFonts: false });
     const full = "Lomboc boat bookcase";
+    let boxWidth = 177.265625;
+    let probeWidth = 177.265625;
+
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText: (value: string) => ({ width: value === full ? 177.4140625 : value.length * 8 }),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-truncate")) return { width: boxWidth, height: 24 } as DOMRect;
+      return { width: this.textContent === full ? probeWidth : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
+    });
+
+    const { container, rerender } = render(<TextTruncate mode="end" text={full} query="as" />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+    const nativeGetComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = nativeGetComputedStyle(el, pseudo);
+      if (el !== root) return style;
+      return new Proxy(style, {
+        get(target, prop, receiver) {
+          if (prop === "width") return `${boxWidth}px`;
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    });
+
+    layout.flush();
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe(full);
+    expect(root.className).toContain("overflow-visible");
+
+    // Changing the query splits more kerning pairs, so the max-content cell and
+    // highlighted DOM probe both widen to 177.45px while clientWidth stays 177.
+    // No ResizeObserver event fires before the prop-update frame runs.
+    boxWidth = 177.45;
+    probeWidth = 177.45;
+    rerender(<TextTruncate mode="end" text={full} query="o" />);
+    layout.flush();
+
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe(full);
+    expect(root.className).toContain("overflow-visible");
+  });
+
+  it("holds full text unverified on middle-mode immediate mount close-call until frame DOM verification", () => {
+    const layout = stubMeasuredLayout(177, { queuedFrames: true, stubFonts: false });
+    const full = "Lomboc boat bookcase";
+    const nativeGetComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = nativeGetComputedStyle(el, pseudo);
+      if (!(el instanceof HTMLElement) || !el.hasAttribute("data-truncate")) return style;
+      return new Proxy(style, {
+        get(target, prop, receiver) {
+          if (prop === "width") return "177.265625px";
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    });
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
       font: "",
       measureText: (value: string) => ({ width: value === full ? 177.4140625 : value.length * 8 }),
@@ -564,12 +654,90 @@ describe("subpixel fit boundaries", () => {
       return { width: this.textContent === full ? 177.265625 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
     });
 
-    const { container } = render(<TextTruncate mode="end" text={full} query="as" />);
+    const { container } = render(<TextTruncate mode="middle" text={full} query="as" />);
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
 
+    // Immediate mount pass must NOT commit an unverified Canvas cut inside the
+    // close-call band (which would shrink a max-content box before RAF runs).
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe(full);
+    expect(root.className).toContain("overflow-hidden");
+    expect(layout.requestAnimationFrame).toHaveBeenCalledTimes(1);
+
+    // Frame pass verifies uncut text in the DOM and commits it verified.
     layout.flush();
     expect(root.dataset.truncateState).toBeUndefined();
     expect(root.textContent).toBe(full);
+    expect(root.className).toContain("overflow-visible");
+  });
+
+  it("subtracts horizontal border and padding from computedStyle.width under box-sizing: border-box", () => {
+    // Border-box width 61.21875px with 1px borders and 8px horizontal padding
+    // => padding-box 59.21875px (clientWidth 59), content-box 43.21875px.
+    const horizontalBox = 18;
+    const layout = stubMeasuredLayout(59, { queuedFrames: true, stubFonts: false });
+    let probeTextWidth = 43.21875;
+    let canvasWidth = 42.96;
+
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText: (value: string) => ({ width: value === "Sofas" ? canvasWidth : value.length * 8 }),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-truncate")) return { width: 61.21875, height: 24 } as DOMRect;
+      return {
+        width: (this.textContent === "Sofas" ? probeTextWidth : (this.textContent?.length ?? 0) * 8) + horizontalBox,
+        height: 24,
+      } as DOMRect;
+    });
+
+    const { container, rerender } = render(<TextTruncate mode="end" text="Sofas" query="of" />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+    mockComputedBox(root, {
+      width: "61.21875px",
+      boxSizing: "border-box",
+      paddingLeft: "8px",
+      paddingRight: "8px",
+      borderLeftWidth: "1px",
+      borderRightWidth: "1px",
+    });
+
+    // Fits exact content width 43.21875px (exceeds integer 59 - 16 = 43).
+    layout.flush();
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe("Sofas");
+    expect(root.className).toContain("overflow-visible");
+
+    // Exceeds exact content width 43.21875px (would falsely fit if 2px border
+    // or 16px padding were not subtracted).
+    canvasWidth = 44.5;
+    probeTextWidth = 44.5;
+    rerender(<TextTruncate mode="end" className="tracking-tight" text="Sofas" query="of" />);
+    layout.flush();
+    expect(root.dataset.truncateState).toBe("truncated");
+  });
+
+  it("ignores transformed getBoundingClientRect width and uses transform-free computedStyle.width", () => {
+    const layout = stubMeasuredLayout(43, { queuedFrames: true, stubFonts: false });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText: (value: string) => ({ width: value === "Sofas" ? 42.96 : value.length * 8 }),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      // Simulate an ancestor CSS transform scaling the root's bounding rect
+      // down to 42.7px (still within 0.6px of clientWidth=43, which would
+      // falsely truncate if getBoundingClientRect were used).
+      if (this.hasAttribute("data-truncate")) return { width: 42.7, height: 24 } as DOMRect;
+      return { width: this.textContent === "Sofas" ? 43.21875 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
+    });
+
+    const { container } = render(<TextTruncate mode="end" ellipsis="start" text="Sofas" query="of" />);
+    const root = container.querySelector<HTMLElement>("[data-truncate]")!;
+    mockComputedBox(root, { width: "43.21875px" });
+
+    layout.flush();
+    expect(root.dataset.truncateState).toBeUndefined();
+    expect(root.textContent).toBe("Sofas");
     expect(root.className).toContain("overflow-visible");
   });
 });

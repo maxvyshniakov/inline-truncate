@@ -51,9 +51,9 @@ export function subscribeFonts(onFontsChanged: () => void): () => void {
 // --- Shared ResizeObserver hub ---
 let sharedRoCtor: typeof ResizeObserver | undefined;
 let sharedRo: ResizeObserver | null = null;
-const observedElements = new Map<Element, (entry?: ResizeObserverEntry) => void>();
+const observedElements = new Map<Element, () => void>();
 
-export function observeResize(element: Element, onResize: (entry?: ResizeObserverEntry) => void): () => void {
+export function observeResize(element: Element, onResize: () => void): () => void {
   const Ctor = typeof ResizeObserver === "undefined" ? undefined : ResizeObserver;
   if (!Ctor) return () => {};
   if (sharedRoCtor !== Ctor || !sharedRo) {
@@ -65,9 +65,8 @@ export function observeResize(element: Element, onResize: (entry?: ResizeObserve
         return;
       }
       for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        const cb = observedElements.get(entry.target);
-        if (cb) cb(entry);
+        const cb = observedElements.get(entries[i].target);
+        if (cb) cb();
       }
     });
     for (const el of observedElements.keys()) sharedRo.observe(el);

@@ -44,6 +44,10 @@ const cases = [
   ...[["start", "So"], ["middle", "of"], ["end", "fas"]].flatMap(([where, query]) =>
     [["end"], ["middle"], ["end", "start"]].map(([mode, ellipsis]) =>
       ({ id: `fit/${mode}${ellipsis ? "-start" : ""}/${where}`, width: "fit", mode, ellipsis, query, text: "Sofas", reference: "" }))),
+  // Long text in a fitted column under middle mode: immediate mount and frame
+  // verification must both keep it uncut (inline-truncate#13).
+  { id: "fit/middle/long-as", width: "fit", mode: "middle", query: "as", text: TEXT, reference: "" },
+  { id: "fit/middle/long-o", width: "fit", mode: "middle", query: "o", text: TEXT, reference: "" },
   // The root's box with a consumer's spacing or box model, measured and cut,
   // against the box origin/dev gave it.
   ...["", "px-2", "mx-2", "border", "box-border"].flatMap((reference) => [
@@ -152,6 +156,9 @@ function problems(cell, byId) {
     if (!hidden && marker) found.push(`"${query}" is visible whole and the marker is highlighted too`);
   }
   if (cell.paint.lightOnHighlight > 0) found.push(`${cell.paint.lightOnHighlight} columns draw light text on the highlight`);
+  if (cell.width === "fit" && cell.state === "truncated") {
+    found.push(`fitted cell was truncated to "${cell.visible}"`);
+  }
   // A match at the text's start or end paints as one in its middle does.
   const fit = /^fit\/([^/]+)\/(start|end)$/.exec(cell.id);
   if (fit) {

@@ -29,12 +29,9 @@ export class FakeResizeObserver {
     liveResizeObservers.delete(this);
   }
 
-  deliver(target: Element, contentInlineSize?: number) {
+  deliver(target: Element) {
     if (!this.targets.has(target)) return;
-    const entry = contentInlineSize !== undefined
-      ? ({ target, contentBoxSize: [{ inlineSize: contentInlineSize, blockSize: 16 }] } as unknown as ResizeObserverEntry)
-      : ({ target } as ResizeObserverEntry);
-    this.callback([entry], this as unknown as ResizeObserver);
+    this.callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver);
   }
 }
 
@@ -42,9 +39,9 @@ export function stubResizeObserver() {
   globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
 }
 
-export function deliverResize(target: Element, contentInlineSize?: number) {
+export function deliverResize(target: Element) {
   act(() => {
-    for (const observer of liveResizeObservers) observer.deliver(target, contentInlineSize);
+    for (const observer of liveResizeObservers) observer.deliver(target);
   });
 }
 

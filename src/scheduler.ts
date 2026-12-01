@@ -40,51 +40,69 @@ export function fullTextState(text: string): TruncationState {
 }
 
 // clientWidth rounds the layout padding-box width to an integer, so the true
-// subpixel content width lies within 0.5px of `clientWidth - padding` (plus a
-// small LayoutUnit epsilon).
+// subpixel padding-box width lies within 0.5px of `clientWidth` (plus a small
+// LayoutUnit epsilon).
 const SUBPIXEL_ROUNDING_SLOP = 0.6;
+// getComputedStyle().width serializes to decimal px (e.g. Firefox's 6-digit
+// %g: "175.85px" for float32 175.85000610351562), which can sit up to ~0.005px
+// below DOMRect/Canvas widths for the exact same box. Stay below 1 LayoutUnit
+// (1/64px ≈ 0.0156px) so real overflow is still caught.
+const CSS_PX_EPSILON = 0.01;
+
+function parsePx(value: string): number {
+  return value && value !== "0px" ? Number.parseFloat(value) || 0 : 0;
+}
 
 /**
  * Available content width of `element` using the last measured horizontal
  * padding, avoiding an extra `getComputedStyle` read in ResizeObserver callbacks.
  */
-export function estimateContentWidth(
-  element: HTMLElement,
-  horizontalPadding: number,
-  observedContentWidth?: number,
-): number {
+export function estimateContentWidth(element: HTMLElement, horizontalPadding: number): number {
   const raw = element.clientWidth || element.getBoundingClientRect().width;
-  if (raw <= 0) return 0;
-  const intContentWidth = Math.max(0, raw - horizontalPadding);
-  if (
-    observedContentWidth !== undefined
-    && observedContentWidth > 0
-    && Math.abs(observedContentWidth - intContentWidth) <= SUBPIXEL_ROUNDING_SLOP
-  ) {
-    return observedContentWidth;
-  }
-  return intContentWidth;
+  return raw > 0 ? Math.max(0, raw - horizontalPadding) : 0;
 }
 
-function readExactContentWidth(
-  element: HTMLElement,
+/**
+ * Resolves the exact, transform-free subpixel content width from
+ * `computed.width` (which is already open in `readJobLayout` after layout is
+ * clean). Falls back to `intContentWidth` when `computed.width` is not a
+ * finite px value or disagrees with `clientWidth` beyond subpixel rounding
+ * (e.g. a vertical scrollbar or independent test DOM mocks).
+ */
+function resolveExactContentWidth(
+  clientWidth: number,
   computed: CSSStyleDeclaration,
   horizontalPadding: number,
   intContentWidth: number,
 ): number {
-  const clientWidth = element.clientWidth;
   if (clientWidth <= 0) return intContentWidth;
-  const rectWidth = element.getBoundingClientRect().width;
-  if (rectWidth <= 0) return intContentWidth;
-  const borderL = computed.borderLeftWidth;
-  const borderR = computed.borderRightWidth;
-  const horizontalBorder = (borderL && borderL !== "0px" ? Number.parseFloat(borderL) || 0 : 0)
-    + (borderR && borderR !== "0px" ? Number.parseFloat(borderR) || 0 : 0);
-  const paddingBox = rectWidth - horizontalBorder;
-  // Ignore when transformed or when a test DOM stubs getBoundingClientRect
-  // independently from clientWidth.
+  const rawCssWidth = computed.width;
+  if (!rawCssWidth || !rawCssWidth.endsWith("px")) return intContentWidth;
+  const cssWidth = Number.parseFloat(rawCssWidth);
+  if (!Number.isFinite(cssWidth) || cssWidth <= 0) return intContentWidth;
+  const isBorderBox = computed.boxSizing === "border-box";
+  const horizontalBorder = isBorderBox
+    ? parsePx(computed.borderLeftWidth) + parsePx(computed.borderRightWidth)
+    : 0;
+  const paddingBox = isBorderBox ? cssWidth - horizontalBorder : cssWidth + horizontalPadding;
   if (Math.abs(paddingBox - clientWidth) > SUBPIXEL_ROUNDING_SLOP) return intContentWidth;
   return Math.max(0, paddingBox - horizontalPadding);
+}
+
+/**
+ * Whether `job.element` is currently at least as wide as `job.renderedWidth`.
+ * Uses `estimateContentWidth` on the fast path and only consults
+ * `getComputedStyle` when `clientWidth` rounded down within the subpixel band.
+ */
+export function fitsRenderedWidth(job: MeasureJob): boolean {
+  if (job.renderedWidth === undefined) return true;
+  const est = estimateContentWidth(job.element, job.horizontalPadding);
+  if (est >= job.renderedWidth) return true;
+  if (job.renderedWidth - est > SUBPIXEL_ROUNDING_SLOP) return false;
+  const clientWidth = job.element.clientWidth;
+  if (clientWidth <= 0) return false;
+  const computed = window.getComputedStyle(job.element);
+  return resolveExactContentWidth(clientWidth, computed, job.horizontalPadding, est) >= job.renderedWidth;
 }
 
 // Keeps the previous state object when nothing changed, so React bails out of
@@ -103,8 +121,7 @@ function setTruncation(job: MeasureJob, next: TruncationState) {
   job.setTruncation((previous) => {
     if (sameTruncation(previous, next)) {
       job.renderedWidth = next.measured ? next.measuredWidth : undefined;
-      if (job.clipOverride && next.measured
-        && (job.renderedWidth === undefined || estimateContentWidth(job.element, job.horizontalPadding, job.observedContentWidth) >= job.renderedWidth)) {
+      if (job.clipOverride && next.measured && fitsRenderedWidth(job)) {
         job.element.style.overflow = "";
         job.clipOverride = false;
       }
@@ -129,7 +146,6 @@ interface FlushContext {
 interface MeasureWorkItem {
   job: MeasureJob;
   width: number;
-  hasExactWidth: boolean;
   computed: CSSStyleDeclaration | null;
   style: StyleSnapshot | null;
 }
@@ -157,8 +173,6 @@ export interface MeasureJob {
   completedWidth: number | undefined;
   /** Content width of the string currently committed to the DOM. */
   renderedWidth: number | undefined;
-  /** Last subpixel content-box inline size reported by ResizeObserver. */
-  observedContentWidth: number | undefined;
   /** Last observed horizontal padding (paddingLeft + paddingRight) from Phase 1. */
   horizontalPadding: number;
   widths: BoundedWidthCache;
@@ -385,26 +399,20 @@ function readJobLayout(job: MeasureJob, flush: FlushContext): MeasureWorkItem | 
   const clientWidth = element.clientWidth;
   const rawWidth = clientWidth || element.getBoundingClientRect().width;
   if (rawWidth <= 0) {
-    return { job, width: 0, hasExactWidth: true, computed: null, style: null };
+    return { job, width: 0, computed: null, style: null };
   }
 
   const computed = window.getComputedStyle(element);
-  const padL = computed.paddingLeft;
-  const padR = computed.paddingRight;
-  const horizontalPadding = (padL && padL !== "0px" ? Number.parseFloat(padL) || 0 : 0)
-    + (padR && padR !== "0px" ? Number.parseFloat(padR) || 0 : 0);
+  const horizontalPadding = parsePx(computed.paddingLeft) + parsePx(computed.paddingRight);
   job.horizontalPadding = horizontalPadding;
   const intWidth = rawWidth - horizontalPadding;
   if (intWidth <= 0) {
-    return { job, width: 0, hasExactWidth: true, computed: null, style: null };
+    return { job, width: 0, computed: null, style: null };
   }
-  const observed = job.observedContentWidth;
-  const useObserved = clientWidth > 0
-    && observed !== undefined
-    && observed > 0
-    && Math.abs(observed - intWidth) <= SUBPIXEL_ROUNDING_SLOP;
-  const width = useObserved ? observed : intWidth;
-  const hasExactWidth = clientWidth <= 0 || useObserved;
+  const width = resolveExactContentWidth(clientWidth, computed, horizontalPadding, intWidth);
+  if (width <= 0) {
+    return { job, width: 0, computed: null, style: null };
+  }
 
   const lang = resolveLang(element, flush);
   const dpr = element.ownerDocument.defaultView?.devicePixelRatio ?? flush.dpr;
@@ -428,7 +436,7 @@ function readJobLayout(job: MeasureJob, flush: FlushContext): MeasureWorkItem | 
     }
     return null;
   }
-  return { job, width, hasExactWidth, computed, style };
+  return { job, width, computed, style };
 }
 
 function executeJobMeasurement(
@@ -436,9 +444,7 @@ function executeJobMeasurement(
   flush: FlushContext,
   deferDomVerify = false,
 ): boolean {
-  const { job, computed, style } = item;
-  let width = item.width;
-  let hasExactWidth = item.hasExactWidth;
+  const { job, width, computed, style } = item;
   if (!job.active) return true;
   if (width <= 0 || !computed || !style) {
     job.completedWidth = undefined;
@@ -450,19 +456,6 @@ function executeJobMeasurement(
     setTruncation(job, fullTextState(job.text));
     return true;
   }
-
-  // When ResizeObserver has not yet reported a subpixel content-box width and
-  // the candidate is within clientWidth's 0.5px rounding band, read the exact
-  // subpixel content width so fitting text is not falsely truncated.
-  const refineExactWidth = () => {
-    if (hasExactWidth) return false;
-    hasExactWidth = true;
-    const exact = readExactContentWidth(job.element, computed, job.horizontalPadding, width);
-    if (exact === width) return false;
-    width = exact;
-    job.observedContentWidth = exact;
-    return true;
-  };
 
   const needsDOM = needsDomMeasurement(style);
 
@@ -534,13 +527,19 @@ function executeJobMeasurement(
       job.widths.set(value, measured, value.length);
       return measured;
     };
-    let next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
-    if (!hasExactWidth && next.cut !== null && measureText(job.text) <= width + SUBPIXEL_ROUNDING_SLOP && refineExactWidth()) {
-      next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
-    }
-    if (next.cut === null && !job.emojiText && measureText(job.text) <= width - FIT_MARGIN - matchRanges.length) {
+    const next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
+    const verifyMargin = FIT_MARGIN + matchRanges.length;
+    if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
       commit(next, true);
       return true;
+    }
+    // Close call: Canvas can measure slightly wider than highlighted DOM
+    // shaping. Hold the full text unverified for the frame pass instead of
+    // committing an unverified cut that could shrink a `max-content` box
+    // before DOM verification runs.
+    if (next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin) {
+      setTruncation(job, fullTextState(job.text));
+      return false;
     }
     commit(next, false, false);
     return false;
@@ -591,12 +590,10 @@ function executeJobMeasurement(
     return measured;
   };
 
+  const fitBudget = width + CSS_PX_EPSILON;
   try {
     if (!session.verifyText) {
-      let next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
-      if (!hasExactWidth && next.cut !== null && measureText(job.text) <= width + SUBPIXEL_ROUNDING_SLOP && refineExactWidth()) {
-        next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
-      }
+      const next = truncatePrepared({ text: job.text, maxWidth: fitBudget, mode: side, measureText }, getIndexed);
       commit(next, needsDOM);
       return true;
     }
@@ -613,10 +610,7 @@ function executeJobMeasurement(
       return actual;
     };
 
-    let next = select(width);
-    if (!hasExactWidth && next.cut !== null && measureText(job.text) <= width + SUBPIXEL_ROUNDING_SLOP && refineExactWidth()) {
-      next = select(width);
-    }
+    let next = select(fitBudget);
     const verifyMargin = FIT_MARGIN + (session.matchCount ?? 0);
     // Text that fits by a clear margin needs no DOM verification: a
     // highlight span can paint up to about a pixel wider than Canvas measured
@@ -631,10 +625,7 @@ function executeJobMeasurement(
     if (next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin) {
       const full: TruncationResult = { text: job.text, cut: null, truncated: false };
       const fullActual = verify(full);
-      if (fullActual !== undefined && fullActual > width && !hasExactWidth && fullActual <= width + SUBPIXEL_ROUNDING_SLOP) {
-        refineExactWidth();
-      }
-      if (fullActual !== undefined && fullActual > 0 && fullActual <= width) {
+      if (fullActual !== undefined && fullActual > 0 && fullActual <= fitBudget) {
         commit(full, true);
         return true;
       }
@@ -643,24 +634,21 @@ function executeJobMeasurement(
     let verified = false;
     for (let refinement = 0; ; refinement++) {
       const actual = verify(next);
-      if (actual !== undefined && actual > width && !hasExactWidth && actual <= width + SUBPIXEL_ROUNDING_SLOP && refineExactWidth()) {
-        budget = Math.max(budget, width);
-      }
-      if (next.text === TRUNCATION_MARKER || actual === undefined || actual <= width) {
-        verified = actual !== undefined && actual <= width;
+      if (next.text === TRUNCATION_MARKER || actual === undefined || actual <= fitBudget) {
+        verified = actual !== undefined && actual <= fitBudget;
         break;
       }
       if (refinement >= 2) {
-        next = select(width, session.measureExact!);
+        next = select(fitBudget, session.measureExact!);
         const exactActual = verify(next);
-        verified = exactActual !== undefined && exactActual <= width;
+        verified = exactActual !== undefined && exactActual <= fitBudget;
         break;
       }
       budget = Math.min(budget, width - (actual - measureText(next.text, next.cut ?? undefined)));
       if (budget <= 0) {
-        next = select(width, session.measureExact!);
+        next = select(fitBudget, session.measureExact!);
         const exactActual = verify(next);
-        verified = exactActual !== undefined && exactActual <= width;
+        verified = exactActual !== undefined && exactActual <= fitBudget;
         break;
       }
       next = select(budget);

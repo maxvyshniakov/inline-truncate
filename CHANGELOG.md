@@ -15,10 +15,12 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Fixed
 
-- Measured `<TextTruncate>` instances now preserve subpixel content-box widths (from `ResizeObserver` `contentBoxSize`
-  and, before the first observer callback, from `getBoundingClientRect()` within `clientWidth`'s 0.5px rounding band)
-  and verify uncut text in the DOM when Canvas measures slightly wider than the box, preventing false truncation in
-  `max-content` and subpixel-sized containers under WebKit (inline-truncate#13).
+- Measured `<TextTruncate>` instances now resolve the exact, transform-free subpixel content width from
+  `getComputedStyle(element).width` (accounting for `box-sizing: border-box` borders and padding, and falling back to
+  `clientWidth` when not a finite pixel value or when a scrollbar disagrees) and verify uncut text in the DOM when
+  Canvas measures slightly wider than the box. In `mode="middle"`'s synchronous mount/update pass, Canvas cuts within
+  the close-call margin hold the full text unverified until the batched frame pass verifies it in the DOM, preventing
+  false truncation and `max-content` shrinkage under WebKit (inline-truncate#13).
 
 ## 0.6.3 - 2026-11-29
 
