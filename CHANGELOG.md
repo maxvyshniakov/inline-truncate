@@ -4,6 +4,8 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-03
+
 ### Breaking
 
 - Breaking: depends on `inline-measure` `^0.6.0` (was `^0.5.1`), which adopts `linebreak` `^2.0.0` (removing `linebreak`
