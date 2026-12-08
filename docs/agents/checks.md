@@ -7,19 +7,20 @@
 - Changelog: `bun run check:changelogs`.
 
 ## Full gate
-- `bun run verify`: changelog, `package-kit check`, build, packed consumer, lint, tests and types, side by side, in about a
-  minute. Steps are declared in `package-kit.config.mjs`.
-- The pre-push hook runs it; run it by hand only to reproduce a hook failure.
+- `bun run verify` (`scripts/verify.mjs`, leased via `scripts/run-leased.mjs 1`): changelog, `package-kit check`, build,
+  packed consumer, lint, tests and types. Declarative local/pre-push steps live in `.lanefather.toml` (`lanefather verify`).
+- The pre-push hook runs `lanefather verify`; run it by hand only to reproduce a hook failure.
 
 ## Heavy checks
-- `bun run verify` and the pre-push hook take one slotfather slot themselves (`package-kit verify`,
-  `package-kit pre-push`). Wrap any new heavy script as `package-kit heavy <slots> <command>`.
+- `bun run verify`, `bun run verify:browser`, and the pre-push hook take one slotfather slot themselves (`scripts/run-leased.mjs`
+  when `slotfather` is on `PATH`, or `lanefather hooks pre-push`). Wrap any new heavy script as
+  `node scripts/run-leased.mjs <slots> <command>` (or `slotfather run -n <slots> -- <command>`).
 
 ## Browser and visual
 - No Storybook. Unit tests run in happy-dom.
-- `bun run verify:browser` (`package-kit verify --browser`): the browser suite in `package-kit.config.mjs`,
-  `verify.browser`. It runs the correctness check (`scripts/perf/run.mjs --check`), `scripts/a11y/check.mjs`,
-  `scripts/a11y/pointer.mjs` and `scripts/highlight/check.mjs` in Chromium, Firefox and WebKit, one script at a time under one slot. Each script has a
+- `bun run verify:browser` (`scripts/verify.mjs --browser`): runs the correctness check (`scripts/perf/run.mjs --check`),
+  `scripts/a11y/check.mjs`, `scripts/a11y/pointer.mjs` and `scripts/highlight/check.mjs` in Chromium, Firefox and WebKit,
+  one script at a time under one slot. Each script has a
   hard timeout of 4 minutes, after which verify stops its whole process tree. package-kit's local release gate runs
   it after `verify --release`. Hosted CI (`.github/workflows/check.yml`, `browser` job on `ubuntu-latest`) installs
   Playwright Chromium, Firefox and WebKit and runs `check:browser:engine`, `check:a11y:engine` and `check:a11y:pointer`
@@ -45,7 +46,8 @@
 
 ## Pins
 - `@maxvyshniakov/package-kit` exact (from npmjs.org): each commit's gate is the kit its lockfile records. Raise it
-  with each package-kit release, then `bunx package-kit hooks sync` and the `@v<version>` workflow references in
+  with each package-kit release, then run `lanefather hooks sync` (for `pre-push` and `reference-transaction`),
+  `bunx package-kit hooks sync` (for package-kit managed hooks), and update the `@v<version>` workflow references in
   `.github/workflows/` (`package-kit check` fails until they match).
 - Bun 1.4.4 (`packageManager`, package-kit's `actions/setup-bun`): 1.3.14 and older trust the compromised eMudhra
   chains. Keep the floor; it moves only with package-kit.

@@ -19,5 +19,6 @@ All default examples and documentation use English.
 
 - Pushing, CI, releases and publishing: [docs/agents/publishing.md](docs/agents/publishing.md).
 - Checks, the `bun run verify` gate and pins: [docs/agents/checks.md](docs/agents/checks.md).
-- The gate, the pre-push hook, release and publish come from `@maxvyshniakov/package-kit`; this repository declares
-  its verify steps and publish target in `package-kit.config.mjs`.
+- Release, publish, changelog checks and packed-consumer checks come from `@maxvyshniakov/package-kit`
+  (`package-kit.config.mjs`); declarative verification steps and the `pre-push` / `reference-transaction` hooks
+  come from Lanefather (`.lanefather.toml`), with `scripts/verify.mjs` for CI and `release-gate`.

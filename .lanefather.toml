@@ -1,0 +1,54 @@
+project = "inline-truncate"
+
+[checks]
+slots = 1
+prepare = ["bun", "install", "--frozen-lockfile"]
+inert = ["**/*.md", "docs/**", "notes/**", "LICENSE", ".gitignore", ".gitattributes"]
+
+[[checks.steps]]
+name = "changelog"
+command = ["bun", "run", "check:changelogs"]
+inputs = ["CHANGELOG.md", "package.json", "bun.lock"]
+cheap = true
+timeout = 300
+
+[[checks.steps]]
+name = "kit"
+command = ["bun", "run", "check:kit"]
+inputs = [".githooks/**", ".github/workflows/**", "package.json", "package-kit.config.mjs", "bun.lock"]
+cheap = true
+timeout = 300
+
+[[checks.steps]]
+name = "build"
+command = ["bun", "run", "build"]
+inputs = ["src/**", "tsconfig*.json", "package.json", "bun.lock"]
+cheap = true
+timeout = 300
+
+[[checks.steps]]
+name = "packed-consumer"
+command = ["bun", "run", "check:consumer"]
+needs = ["build"]
+inputs = ["src/**", "scripts/packed-consumer-probes.mjs", "tsconfig*.json", "package.json", "bun.lock", "package-kit.config.mjs", "LICENSE"]
+timeout = 300
+
+[[checks.steps]]
+name = "lint"
+command = ["bun", "run", "lint"]
+inputs = ["src/**", "scripts/**", "package-kit.config.mjs", ".oxlintrc.json", "package.json", "bun.lock"]
+cheap = true
+timeout = 300
+
+[[checks.steps]]
+name = "test"
+command = ["bun", "run", "test"]
+inputs = ["src/**", "scripts/**", "vitest.config.*", "tsconfig*.json", "package.json", "bun.lock"]
+timeout = 300
+
+[[checks.steps]]
+name = "typecheck"
+command = ["bun", "run", "typecheck"]
+inputs = ["src/**", "scripts/**", "vitest.config.*", "tsconfig*.json", "package.json", "bun.lock"]
+cheap = true
+timeout = 300

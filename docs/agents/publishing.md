@@ -6,10 +6,12 @@
 - Base branch for cleanup: `dev`.
 
 ## Gate
-- The pre-push hook (`.githooks/pre-push`, written by `package-kit hooks sync`) runs `bun run verify` on each pushed
-  commit in a clean temporary worktree, `bun run verify -- --release` for `main`. Do not run it by hand first.
+- The pre-push hook (`.githooks/pre-push`, written by `lanefather hooks sync`) runs `lanefather verify` on each pushed
+  commit in a clean temporary worktree (using `.lanefather.toml` `[[checks.steps]]`). Release mode (`bun run verify -- --release`,
+  enforcing no unreleased changelog entries) is checked by `package-kit release-gate`, `.github/workflows/check.yml` on `main`,
+  and `.github/workflows/release-npm.yml`. Do not run verify by hand immediately before pushing.
 - Every dependency comes from npmjs.org, so the hook's installs need no token.
-- The hook holds one slotfather slot for the installs and every verification.
+- The hook holds a slotfather lease for the installs and every verification.
 
 ## Push
 - `dev`: `lanefather promote <sha>`, with `<sha>` from `git rev-parse HEAD`. Push a SHA, never `HEAD` or a branch by name.

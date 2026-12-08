@@ -1,6 +1,6 @@
 // bun run check:a11y: scripts/a11y/check.mjs and pointer.mjs in Chromium,
 // Firefox and WebKit, one at a time, each stopped with its whole process group
-// after the same limit verify.browser gives a step (package-kit.config.mjs).
+// after the same limit verify:browser gives a step (BROWSER_SCRIPT_TIMEOUT in package-kit.config.mjs).
 // pointer.mjs once hung for 2,699 s.
 import { spawn } from "node:child_process";
 import os from "node:os";
