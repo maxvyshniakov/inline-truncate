@@ -5,11 +5,21 @@
 - Types: `bun run typecheck:fast` (the build config only), `bun run typecheck` (build and tests).
 - Lint: `bun run lint`.
 - Changelog: `bun run check:changelogs`.
+- Oracles: `bun run test:oracles` after a change to `src/truncation.ts` or `src/graphemes.ts` (below).
 
 ## Full gate
 - `bun run verify` (`scripts/verify.mjs`, leased via `scripts/run-leased.mjs 1`): changelog, `package-kit check`, build,
-  packed consumer, lint, tests and types. Declarative local/pre-push steps live in `.lanefather.toml` (`lanefather verify`).
+  packed consumer, lint, tests, oracles and types. Declarative local/pre-push steps live in `.lanefather.toml` (`lanefather verify`).
 - The pre-push hook runs `lanefather verify`; run it by hand only to reproduce a hook failure.
+
+## Oracles
+- `src/oracles/*.oracle.test.ts` (`@tanstack/oracles`) check generated text, widths, modes and scripts against the
+  brute-force references in `src/oracles/*-model.ts`, which import no production code. They run in Node through
+  `vitest.oracles.config.ts`; `bun run test` skips them and `tsconfig.build.json` keeps them out of `dist`.
+- `bun run test:oracles`, a verify step, runs only the fixed-seed, calibration and determinism tests. A calibration feeds
+  the check a wrong answer that its law must reject: add one with each new law.
+- `bun run test:oracles:deep` adds random seeds at 25 times the runs. Run it by hand after changing the search, never in
+  the gate. On a failure, keep the `Replay:` line and add the shrunk history to the suite's `constructed` histories.
 
 ## Heavy checks
 - `bun run verify`, `bun run verify:browser`, and the pre-push hook take one slotfather slot themselves (`scripts/run-leased.mjs`
@@ -45,6 +55,7 @@
   Tailwind build; `src/harness-css.test.tsx` fails when a class the component renders has no rule there.
 
 ## Pins
+- `@tanstack/oracles` and `fast-check` exact: another version can draw other histories from the same seed.
 - `@maxvyshniakov/package-kit` exact (from npmjs.org): each commit's gate is the kit its lockfile records. Raise it
   with each package-kit release, then run `lanefather hooks sync` (for `pre-push` and `reference-transaction`),
   `bunx package-kit hooks sync` (for package-kit managed hooks), and update the `@v<version>` workflow references in

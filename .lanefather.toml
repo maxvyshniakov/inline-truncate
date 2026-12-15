@@ -47,6 +47,12 @@ inputs = ["src/**", "scripts/**", "vitest.config.*", "tsconfig*.json", "package.
 timeout = 300
 
 [[checks.steps]]
+name = "oracles"
+command = ["bun", "run", "test:oracles"]
+inputs = ["src/**", "vitest.oracles.config.*", "tsconfig*.json", "package.json", "bun.lock"]
+timeout = 300
+
+[[checks.steps]]
 name = "typecheck"
 command = ["bun", "run", "typecheck"]
 inputs = ["src/**", "scripts/**", "vitest.config.*", "tsconfig*.json", "package.json", "bun.lock"]

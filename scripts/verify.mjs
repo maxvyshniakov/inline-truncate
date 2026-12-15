@@ -50,6 +50,7 @@ const steps = browser
       { name: "packed-consumer", command: ["bun", ["run", "check:consumer"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
       { name: "lint", command: ["bun", ["run", "lint"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
       { name: "test", command: ["bun", ["run", "test"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
+      { name: "oracles", command: ["bun", ["run", "test:oracles"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
       { name: "typecheck", command: ["bun", ["run", "typecheck"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
     ];
 
