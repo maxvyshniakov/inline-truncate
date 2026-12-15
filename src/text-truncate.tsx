@@ -122,6 +122,8 @@ export const TextTruncate = React.memo(function TextTruncate({
   } | null>(null);
   const [truncation, setTruncation] = React.useState(() => fullTextState(text));
   const truncationRef = React.useRef(truncation);
+  // Latest-value ref: only the layout effects below read it, after this render commits.
+  // oxlint-disable-next-line react/refs
   truncationRef.current = truncation;
   const queryMatches = React.useMemo(
     () => strategy === "auto" && mode === "end" && findMatchRanges(text, query).length > 0,

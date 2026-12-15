@@ -13,6 +13,8 @@ export default {
     dependencies: ["vite"],
     probes: [publicEntry, pureImportsBundle, serverImport],
   },
+  // One slot, as scripts/verify.mjs leases for itself outside the release gate.
+  release: { slots: 1 },
   publish: {
     // npmjs.org with trusted publishing, from .github/workflows/release-npm.yml.
     registry: "npm",
