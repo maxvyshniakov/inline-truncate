@@ -43,7 +43,7 @@ timeout = 300
 [[checks.steps]]
 name = "test"
 command = ["bun", "run", "test"]
-inputs = ["src/**", "scripts/**", "vitest.config.*", "tsconfig*.json", "package.json", "bun.lock"]
+inputs = ["src/**", "scripts/**", "vitest.config.*", "vitest.oracles.config.*", "tsconfig*.json", "package.json", "bun.lock"]
 timeout = 300
 
 [[checks.steps]]
@@ -55,6 +55,6 @@ timeout = 300
 [[checks.steps]]
 name = "typecheck"
 command = ["bun", "run", "typecheck"]
-inputs = ["src/**", "scripts/**", "vitest.config.*", "tsconfig*.json", "package.json", "bun.lock"]
+inputs = ["src/**", "scripts/**", "vitest.config.*", "vitest.oracles.config.*", "tsconfig*.json", "package.json", "bun.lock"]
 cheap = true
 timeout = 300

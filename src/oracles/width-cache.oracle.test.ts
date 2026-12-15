@@ -340,12 +340,12 @@ oracleProperty<SharedHistory, null>({
     {
       name: "a cache that answers for another text of the same length",
       law: "same answer through the cache",
-      history: { constructed: "full cache, evicted by entries" },
+      history: { constructed: "long text, evicted by code units" },
       driver: (plan, observe) => {
         const widths = new Map<number, number>();
         driveShared(plan, observe, {
           get: (key) => widths.get(key.length),
-          set: (key, width) => void (widths.has(key.length) || widths.set(key.length, width * 2)),
+          set: (key, width) => void (widths.has(key.length) || widths.set(key.length, width)),
           clear: () => widths.clear(),
         });
       },
