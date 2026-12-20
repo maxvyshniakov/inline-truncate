@@ -6,7 +6,7 @@
       "name": "inline-truncate",
       "dependencies": {
         "cn": "^0.5.2",
-        "inline-measure": "^0.6.0",
+        "inline-measure": "^0.6.3",
       },
       "devDependencies": {
         "@maxvyshniakov/package-kit": "https://registry.npmjs.org/@maxvyshniakov/package-kit/-/package-kit-2.1.0.tgz",
@@ -238,7 +238,7 @@
 
     "indent-string": ["indent-string@4.0.0", "", {}, "sha512-EdDDZu4A2OyIK7Lr/2zG+w5jmbuk1DVBnEwREQvBzspBJkCEbRa8GxU1lghYcaGJCnRWibjDXlq779X1/y5xwg=="],
 
-    "inline-measure": ["inline-measure@0.6.0", "", { "dependencies": { "linebreak": "^2.0.0" } }, "sha512-m5ktq1vUGEv9HPQwweIm48cOiZ3rZ5BcyttZtpWNDkwka2yRy7IKvricI4fJnMaEw0LzVOMO4iq+tGG3aq8vkQ=="],
+    "inline-measure": ["inline-measure@0.6.3", "", { "dependencies": { "linebreak": "^2.2.0" } }, "sha512-OkLp3XcrxnRz8j2avdWPtPx8qZhVx/wHGWWH0Ipt6Pbl9+VKbJCpG1RVC3elkIzdOx2daL/OMhC0jfgyVDAksg=="],
 
     "js-tokens": ["js-tokens@4.0.0", "", {}, "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ=="],
 
@@ -266,7 +266,7 @@
 
     "lightningcss-win32-x64-msvc": ["lightningcss-win32-x64-msvc@1.33.0", "", { "os": "win32", "cpu": "x64" }, "sha512-OlEICDx/Xl0FqSp4bry8zFnCvGpig3Gl4gCquvYwHuqJKEC1+n9NgDniFvqHGmMv1ZkqDJrDqKKSykTDX+ehuA=="],
 
-    "linebreak": ["linebreak@2.1.0", "", { "dependencies": { "unicode-trie": "^3.0.0" } }, "sha512-OezxNZ76Pl1pycy1ozh0go/TgxP7jBpwArMbt9o2Hr4vYcDMsugQrkM8iMbby7M6Gc0KqshCu+8J+i/up/QFvA=="],
+    "linebreak": ["linebreak@2.2.0", "", { "dependencies": { "unicode-trie": "^3.0.0" } }, "sha512-9Unc1KSp/iHJ1coR/CXVTuu99AoEjsnYq3W1Yn1Vevlq+m3DETyvD2aBbZquzzAl5hzBhlUY1GG5z9bi6UiQBQ=="],
 
     "lz-string": ["lz-string@1.5.0", "", { "bin": { "lz-string": "bin/bin.js" } }, "sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ=="],
 

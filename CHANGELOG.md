@@ -4,6 +4,12 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-20
+
+### Changed
+
+- Update inline-measure from ^0.6.0 to ^0.6.3.
+
 ## 0.7.0 - 2026-12-03
 
 ### Breaking

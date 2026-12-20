@@ -1,6 +1,6 @@
 {
   "name": "inline-truncate",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "type": "module",
   "sideEffects": false,
   "packageManager": "bun@1.4.4",
@@ -44,7 +44,7 @@
   },
   "dependencies": {
     "cn": "^0.5.2",
-    "inline-measure": "^0.6.0"
+    "inline-measure": "^0.6.3"
   },
   "peerDependencies": {
     "react": "^19.2.8",
