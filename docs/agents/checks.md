@@ -60,5 +60,5 @@
   with each package-kit release, then run `lanefather hooks sync` (for `pre-push` and `reference-transaction`),
   `bunx package-kit hooks sync` (for package-kit managed hooks), and update the `@v<version>` workflow references in
   `.github/workflows/` (`package-kit check` fails until they match).
-- Bun 1.4.4 (`packageManager`, package-kit's `actions/setup-bun`): 1.3.14 and older trust the compromised eMudhra
+- Bun 1.5.0 (`packageManager`, package-kit's `actions/setup-bun`): 1.3.14 and older trust the compromised eMudhra
   chains. Keep the floor; it moves only with package-kit.
