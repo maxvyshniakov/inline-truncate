@@ -263,6 +263,60 @@ async function correctness() {
   padded.style.boxSizing="border-box";padded.style.paddingLeft="40px";
   for(const notify of resizeNotifications)notify();await settle();
   if(!componentFits(1))failures.push("same-width-padding");
+
+  // Layout-count guard: mounting 40 mixed highlighted + tabular-nums cells
+  // together must batch DOM probes instead of forcing a layout per cell/probe.
+  flushSync(() => root.render(null));
+  await settle();
+  fixture.style.cssText = "width:180px;font:14px/20px TruncateHarnessInter";
+  let dirty = false;
+  let forcedLayouts = 0;
+  const origAppendChild = Node.prototype.appendChild;
+  const origAppend = Element.prototype.append;
+  const origReplaceChildren = Element.prototype.replaceChildren;
+  const origRemove = Element.prototype.remove;
+  const textContentDesc = Object.getOwnPropertyDescriptor(Node.prototype, "textContent")!;
+  const markWrite = () => { dirty = true; };
+  const markRead = () => { if (dirty) { forcedLayouts += 1; dirty = false; } };
+  Node.prototype.appendChild = function <T extends Node>(node: T): T { markWrite(); return origAppendChild.call(this, node) as T; };
+  Element.prototype.append = function (...nodes) { markWrite(); return origAppend.apply(this, nodes); };
+  Element.prototype.replaceChildren = function (...nodes) { markWrite(); return origReplaceChildren.apply(this, nodes); };
+  Element.prototype.remove = function () { markWrite(); return origRemove.call(this); };
+  Object.defineProperty(Node.prototype, "textContent", { ...textContentDesc, set(value) { markWrite(); textContentDesc.set!.call(this, value); } });
+  Element.prototype.getBoundingClientRect = function () { markRead(); return nativeRect.call(this); };
+  Range.prototype.getBoundingClientRect = function () { markRead(); return nativeRangeRect.call(this); };
+  Object.defineProperty(Element.prototype, "clientWidth", { ...clientWidthDescriptor, get() { markRead(); return clientWidthDescriptor.get!.call(this); } });
+  try {
+    flushSync(() => root.render(
+      <>
+        {Array.from({ length: 40 }, (_, i) => (
+          <TextTruncate
+            key={`layout-guard-${i}`}
+            mode={i % 2 === 0 ? "middle" : "end"}
+            strategy={i < 20 ? "auto" : "measure"}
+            query={i < 20 ? "oak" : undefined}
+            className={i < 20 ? undefined : "tabular-nums"}
+            text={i < 20
+              ? `oak-collection-spring-lookbook-2026-item-${i}-final.pdf`
+              : `1,${100 + i * 7}.50 € / invoice-${202600 + i}-approved.csv`}
+          />
+        ))}
+      </>,
+    ));
+    await settle();
+  } finally {
+    Node.prototype.appendChild = origAppendChild;
+    Element.prototype.append = origAppend;
+    Element.prototype.replaceChildren = origReplaceChildren;
+    Element.prototype.remove = origRemove;
+    Object.defineProperty(Node.prototype, "textContent", textContentDesc);
+    Element.prototype.getBoundingClientRect = nativeRect;
+    Range.prototype.getBoundingClientRect = nativeRangeRect;
+    Object.defineProperty(Element.prototype, "clientWidth", clientWidthDescriptor);
+  }
+  if (!componentFits(40)) failures.push("layout-guard-fit");
+  if (forcedLayouts > 20) failures.push(`layout-guard-count:${forcedLayouts}>20`);
+
   return {pass: !failures.length, failures};
 }
 const benchmarkFont = new FontFace("TruncateHarnessInter",'url("/scripts/perf/fonts/InterVariable.woff2")');
