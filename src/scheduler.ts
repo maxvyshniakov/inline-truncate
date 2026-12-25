@@ -588,6 +588,21 @@ interface PendingDomItem {
   useVerifiedCache: boolean;
 }
 
+/**
+ * Attaches each document's root on its own, so a document that takes none (it
+ * has no body) fails only its own cells: the read pass skips detached probes.
+ */
+function attachRoots(roots: Map<Document, HTMLElement>, recordError: (err: unknown) => void) {
+  for (const [doc, root] of roots) {
+    if (root.isConnected) continue;
+    try {
+      doc.body.append(root);
+    } catch (err) {
+      recordError(err);
+    }
+  }
+}
+
 function flushDomItems(
   items: MeasureWorkItem[],
   useVerifiedCache: boolean,
@@ -707,14 +722,13 @@ function flushDomItems(
         }
       }
 
-      for (const [doc, root] of roots) {
-        if (!root.isConnected) doc.body.append(root);
-      }
+      attachRoots(roots, recordError);
 
       // Read phase: one single layout across all remaining stragglers.
       const surviving: PendingDomItem[] = [];
       for (let i = 0; i < toRead.length; i++) {
         const entry = toRead[i]!;
+        if (!entry.probe!.isConnected) continue;
         try {
           const missing = entry.missing!;
           const measured = readProbeWidth(entry.probe!, entry.config.box, entry.config.hasHighlights);
@@ -904,13 +918,16 @@ function flushBatch(batch: MeasureJob[]): void {
         }
 
         if (needsRead.length > 0) {
-          for (const [doc, root] of roots) {
-            if (!root.isConnected) doc.body.append(root);
-          }
+          attachRoots(roots, recordError);
           // Read pass: one single layout across all pending components.
           for (let i = 0; i < needsRead.length; i++) {
             const entry = needsRead[i]!;
-            const { job } = entry.item;
+            const { job, width } = entry.item;
+            if (!roots.get(job.element.ownerDocument)!.isConnected) {
+              // Nothing to verify against: show the Canvas cut, clipped flush.
+              commitJobResult(job, width, entry.next, false, false);
+              continue;
+            }
             try {
               if (entry.pendingFullKey !== null && entry.fullProbe) {
                 const fullActual = readProbeWidth(entry.fullProbe, entry.config.box, entry.config.hasHighlights);

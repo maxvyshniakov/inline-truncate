@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { TextTruncate } from "./index.js";
 
@@ -75,4 +75,41 @@ it("still settles inside flushSync when the first waiting cell unmounts in the s
 it("settles inside flushSync under StrictMode, whose second effect run replaces every job", () => {
   flushSync(() => root.render(<React.StrictMode>{cells(OLD)}</React.StrictMode>));
   expect(shown()).toEqual([0, 1, 2].map((id) => cutOf(id, OLD)));
+});
+
+it.each([
+  ["DOM-measured", "1px", undefined],
+  ["highlighted", "", "oak"],
+])("a document without a body fails alone and does not unmount the tree: %s cells", async (_name, wordSpacing, query) => {
+  const errors: unknown[] = [];
+  const onError = (event: ErrorEvent) => {
+    event.preventDefault();
+    errors.push(event.error);
+  };
+  window.addEventListener("error", onError);
+  const nodeErrors = process.listeners("uncaughtException");
+  process.removeAllListeners("uncaughtException");
+  process.on("uncaughtException", (error) => errors.push(error));
+  try {
+    host.style.wordSpacing = wordSpacing;
+    const foreign = document.implementation.createHTMLDocument("");
+    const container = foreign.createElement("div");
+    container.style.wordSpacing = wordSpacing;
+    foreign.documentElement.append(container);
+    foreign.body.remove();
+    const cell = (text: string) => <TextTruncate mode="middle" query={query} text={text} />;
+    flushSync(() => root.render(<>{createPortal(cell(OLD), container)}{cell(OLD)}{cell(NEW)}</>));
+    expect(shown()).toEqual([expect.stringContaining("..."), expect.stringContaining("...")]);
+    if (query) expect(host.querySelector("[data-truncate]")!.className).toContain("overflow-visible");
+    // No width was read there: a Canvas cut shows if there is one, and nothing counts as verified.
+    expect(shown(container)).toEqual([query ? expect.stringContaining("...") : OLD]);
+    expect(container.querySelector("[data-truncate]")!.className).not.toContain("overflow-visible");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(errors).toHaveLength(1);
+    expect(shown()).toHaveLength(2);
+  } finally {
+    window.removeEventListener("error", onError);
+    process.removeAllListeners("uncaughtException");
+    for (const listener of nodeErrors) process.on("uncaughtException", listener);
+  }
 });

@@ -13,6 +13,11 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
   and code that reads the DOM right after `flushSync` sees the final cut. Highlighted and emoji text used to show a
   Canvas cut first and correct it one frame later.
 
+### Fixed
+
+- A document that cannot take a measurement root (it has no `body`) no longer stops the measurement of cells in other
+  documents.
+
 ## 0.7.1 - 2026-12-20
 
 ### Changed
