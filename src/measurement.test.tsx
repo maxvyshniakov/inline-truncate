@@ -1,51 +1,70 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { CutHighlightedText } from "./highlight.js";
-import { createMeasurementSession } from "./measurement";
+import { createInlineMeasurementRoot } from "inline-measure";
+import { CutHighlightedText, findMatchRanges } from "./highlight.js";
+import {
+  computeProbeBoxWidth,
+  createStyledProbe,
+  populateProbe,
+  readProbeWidth,
+  type DomProbeConfig,
+} from "./measurement.js";
 import { TRUNCATION_MARKER, type TruncationCut } from "./truncation.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("measures disabled optical sizing with a native probe that preserves it", () => {
+function makeConfig(
+  element: HTMLElement,
+  originalText: string,
+  query?: string,
+  isolate?: (cut?: TruncationCut) => boolean,
+): DomProbeConfig {
+  const computed = getComputedStyle(element);
+  const fullTextMatches = findMatchRanges(originalText, query);
+  return {
+    box: computeProbeBoxWidth(computed),
+    element,
+    computed,
+    lang: element.closest("[lang]")?.getAttribute("lang") ?? element.ownerDocument.documentElement.lang,
+    originalText,
+    query,
+    fullTextMatches,
+    hasHighlights: fullTextMatches.length > 0,
+    isolate,
+  };
+}
+
+it("measures disabled optical sizing with a styled probe that preserves it", () => {
   const source = document.createElement("span");
   source.style.fontOpticalSizing = "none";
-  source.dataset.truncateOriginal = "Draft";
   document.body.append(source);
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    font: "", measureText: (text: string) => ({ width: text.length }),
-  } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return { width: (this.textContent?.length ?? 0) * (this.style.fontOpticalSizing === "none" ? 2 : 1) } as DOMRect;
   });
-  const session = createMeasurementSession(source, getComputedStyle(source));
+  const root = createInlineMeasurementRoot(document);
+  const config = makeConfig(source, "Draft");
+  const probe = createStyledProbe(config);
+  root.append(probe);
+  document.body.append(root);
   try {
-    expect(session.measureText("Draft")).toBe(10);
+    populateProbe(probe, config, "Draft");
+    expect(readProbeWidth(probe, config.box, config.hasHighlights)).toBe(10);
   } finally {
-    session.dispose();
+    root.remove();
     source.remove();
   }
 });
 
-it("avoids an extra getComputedStyle read when creating an emoji session", () => {
+it("avoids extra getComputedStyle reads when creating styled probes", () => {
   const source = document.createElement("span");
-  source.dataset.truncateOriginal = "abc-🪑-file.pdf";
   document.body.append(source);
   const computed = getComputedStyle(source);
   const styleSpy = vi.spyOn(window, "getComputedStyle");
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    font: "",
-    measureText: (text: string) => ({ width: text.length }),
-  } as unknown as CanvasRenderingContext2D);
-  const session = createMeasurementSession(source, computed);
-  try {
-    expect(styleSpy).not.toHaveBeenCalled();
-    expect(session.measureText("abc")).toBe(3);
-    expect(styleSpy).not.toHaveBeenCalled();
-  } finally {
-    session.dispose();
-    source.remove();
-  }
+  const probe = createStyledProbe({ element: source, computed, lang: "" });
+  expect(styleSpy).not.toHaveBeenCalled();
+  expect(probe.tagName).toBe("SPAN");
+  source.remove();
 });
 
 // Engines shape each text node apart (WebKit visibly), so the probe must hold
@@ -62,12 +81,9 @@ describe("the DOM probe for a cut", () => {
     ["a match across the cut", "spring", { prefixEnd: text.indexOf("ing-"), suffixStart: text.indexOf("26-final") }],
     ["no match at all", "walnut", { prefixEnd: text.indexOf("ing-"), suffixStart: text.indexOf("26-final") }],
   ];
-  for (const [name, query, cut] of cases) for (const path of ["emoji", "style"] as const) it(`measures the rendered nodes with ${name} (${path} probe)`, () => {
+  for (const [name, query, cut] of cases) it(`measures the rendered nodes with ${name}`, () => {
     const source = document.createElement("span");
     document.body.append(source);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "", measureText: (value: string) => ({ width: value.length }),
-    } as unknown as CanvasRenderingContext2D);
     const measured: string[][] = [];
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.parentElement && !this.parentElement.closest("[data-rendered]")) measured.push(shape(this));
@@ -76,30 +92,38 @@ describe("the DOM probe for a cut", () => {
     const rendered = document.createElement("span");
     rendered.dataset.rendered = "";
     document.body.append(rendered);
-    const root = createRoot(rendered);
-    flushSync(() => root.render(<CutHighlightedText text={text} cut={cut} query={query} />));
-    const session = createMeasurementSession(source, getComputedStyle(source), query, path === "emoji" ? { originalText: text, emojiText: true, needsDOM: false } : { originalText: text, emojiText: false, needsDOM: true });
-    const measureDOM = path === "emoji" ? session.verifyText! : session.measureText;
+    const reactRoot = createRoot(rendered);
+    flushSync(() => reactRoot.render(<CutHighlightedText text={text} cut={cut} query={query} />));
+    const root = createInlineMeasurementRoot(document);
+    const config = makeConfig(source, text, query);
+    const probe = createStyledProbe(config);
+    root.append(probe);
+    document.body.append(root);
     try {
-      measureDOM(text.slice(0, cut.prefixEnd) + TRUNCATION_MARKER + text.slice(cut.suffixStart), cut);
+      populateProbe(probe, config, text.slice(0, cut.prefixEnd) + TRUNCATION_MARKER + text.slice(cut.suffixStart), cut);
+      readProbeWidth(probe, config.box, config.hasHighlights);
       expect(measured.at(-1)).toEqual(shape(rendered));
       // Adjacent plain text is one node, as the probe has it without a cut.
       expect(shape(rendered).filter((part, index, all) => part.startsWith("text:") && all[index + 1]?.startsWith("text:"))).toEqual([]);
     } finally {
-      session.dispose();
-      flushSync(() => root.unmount());
+      root.remove();
+      flushSync(() => reactRoot.unmount());
       rendered.remove();
       source.remove();
     }
   });
 });
 
-it("measures the uncut full text with the matches the session already found", () => {
+it("measures the uncut full text with the precomputed matches without re-lowercasing", () => {
   const text = "Quarterly-design-review.pdf";
   const source = document.createElement("span");
   document.body.append(source);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 10 } as DOMRect);
-  const session = createMeasurementSession(source, getComputedStyle(source), "design", { originalText: text, emojiText: false, needsDOM: true });
+  const config = makeConfig(source, text, "design");
+  const root = createInlineMeasurementRoot(document);
+  const probe = createStyledProbe(config);
+  root.append(probe);
+  document.body.append(root);
   const native = String.prototype.toLowerCase;
   let textLowercased = 0;
   vi.spyOn(String.prototype, "toLowerCase").mockImplementation(function (this: string) {
@@ -107,11 +131,11 @@ it("measures the uncut full text with the matches the session already found", ()
     return native.call(this);
   });
   try {
-    session.measureText(text);
-    // Matching lowercases the text; the session matched it when it began.
+    populateProbe(probe, config, text);
+    readProbeWidth(probe, config.box, config.hasHighlights);
     expect(textLowercased).toBe(0);
   } finally {
-    session.dispose();
+    root.remove();
     source.remove();
   }
 });
@@ -136,17 +160,22 @@ describe("the DOM probe for an isolated cut", () => {
     });
     const rendered = document.createElement("span");
     document.body.append(rendered);
-    const root = createRoot(rendered);
+    const reactRoot = createRoot(rendered);
     const content = <CutHighlightedText text={text} cut={cut} query="mb" />;
-    flushSync(() => root.render(isolate ? <bdi>{content}</bdi> : content));
-    const session = createMeasurementSession(source, getComputedStyle(source), "mb", { originalText: text, emojiText: false, needsDOM: true, isolate: () => isolate });
+    flushSync(() => reactRoot.render(isolate ? <bdi>{content}</bdi> : content));
+    const root = createInlineMeasurementRoot(document);
+    const config = makeConfig(source, text, "mb", () => isolate);
+    const probe = createStyledProbe(config);
+    root.append(probe);
+    document.body.append(root);
     try {
-      session.measureText(TRUNCATION_MARKER + text.slice(cut.suffixStart), cut);
+      populateProbe(probe, config, TRUNCATION_MARKER + text.slice(cut.suffixStart), cut);
+      readProbeWidth(probe, config.box, config.hasHighlights);
       expect(probes.at(-1)).toBe([...rendered.childNodes].map(tree).join(","));
       expect(probes.at(-1)!.startsWith("bdi(")).toBe(isolate);
     } finally {
-      session.dispose();
-      flushSync(() => root.unmount());
+      root.remove();
+      flushSync(() => reactRoot.unmount());
       rendered.remove();
       source.remove();
     }

@@ -1,10 +1,10 @@
 import type React from "react";
+import { flushSync } from "react-dom";
 import { createInlineMeasurementRoot } from "inline-measure";
 import { findMatchRanges, type MatchRange } from "./highlight.js";
 import {
   computeProbeBoxWidth,
   createCanvasMeasurerFromStyle,
-  createMeasurementSession,
   createStyledProbe,
   needsDomMeasurement,
   populateProbe,
@@ -12,14 +12,7 @@ import {
   type DomProbeConfig,
   type StyleSnapshot,
 } from "./measurement.js";
-import {
-  indexTextGraphemes,
-  prefixEndOffset,
-  slicePrefix,
-  sliceSuffix,
-  suffixStartOffset,
-  type IndexedText,
-} from "./graphemes.js";
+import { indexTextGraphemes, type IndexedText } from "./graphemes.js";
 import {
   BoundedWidthCache,
   MAX_CACHED_CODE_UNITS,
@@ -144,10 +137,10 @@ function setTruncation(job: MeasureJob, next: TruncationState) {
   });
 }
 
-// --- Shared two-phase batched RAF scheduler ---
+// --- Shared two-phase batched scheduler ---
 // Phase 1 reads all layout geometry and computed styles before any DOM probe
 // mutations or React state updates run in Phase 2, preventing N-way layout
-// thrashing and coalescing 200 component updates into a single animation frame.
+// thrashing and coalescing component updates into lockstep rounds.
 interface FlushContext {
   dpr: number;
   docLang: string | undefined;
@@ -365,6 +358,8 @@ function canvasStyleKey(style: StyleSnapshot): string {
 }
 
 const pendingJobs = new Set<MeasureJob>();
+const prePaintJobs = new Set<MeasureJob>();
+let prePaintScheduled = false;
 let batchScheduled = false;
 let batchRafId = 0;
 let scheduledRafFn: typeof window.requestAnimationFrame | null = null;
@@ -452,29 +447,14 @@ function readJobLayout(job: MeasureJob, flush: FlushContext): MeasureWorkItem | 
   return { job, width, computed, style };
 }
 
-function executeJobMeasurement(
-  item: MeasureWorkItem,
+function getSharedCanvasMeasure(
+  computed: CSSStyleDeclaration,
+  style: StyleSnapshot,
   flush: FlushContext,
-  deferDomVerify = false,
-): boolean {
-  const { job, width, computed, style } = item;
-  if (!job.active) return true;
-  if (width <= 0 || !computed || !style) {
-    job.completedWidth = undefined;
-    if (job.lastNeedsDOM || job.lastHasMatch) {
-      job.lastNeedsDOM = false;
-      job.lastHasMatch = false;
-      job.resolutionNeedChanged?.();
-    }
-    setTruncation(job, fullTextState(job.text));
-    return true;
-  }
-
-  const needsDOM = needsDomMeasurement(style);
-
+) {
   let sharedCanvasMeasure: ((value: string) => number) | undefined;
   let flushWidthMap: Map<string, number> | undefined;
-  if (!needsDOM && flush.canvasMeasurers && flush.canvasWidths) {
+  if (flush.canvasMeasurers && flush.canvasWidths) {
     const key = canvasStyleKey(style);
     sharedCanvasMeasure = flush.canvasMeasurers.get(key);
     if (!sharedCanvasMeasure) {
@@ -487,207 +467,90 @@ function executeJobMeasurement(
       flush.canvasWidths.set(key, flushWidthMap);
     }
   }
+  const canvasMeasure = sharedCanvasMeasure ?? createCanvasMeasurerFromStyle(computed, style);
+  return { canvasMeasure, flushWidthMap };
+}
 
-  // End mode hides what CSS text-overflow hides in this line (see endModeSide).
-  // With the ellipsis first the line runs right to left by definition, not
-  // only when the host compiled the root's [direction:rtl] class.
-  const side: TruncationSide = job.mode === "middle"
-    ? "middle"
-    : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
-  const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
-  const hasMatch = matchRanges.length > 0;
-  if (job.lastNeedsDOM !== needsDOM || job.lastHasMatch !== hasMatch) {
-    job.lastNeedsDOM = needsDOM;
-    job.lastHasMatch = hasMatch;
-    job.resolutionNeedChanged?.();
-  }
-
-  const commit = (result: TruncationResult, verified: boolean, markCompleted = true) => {
-    if (markCompleted) job.completedWidth = width;
-    setTruncation(job, {
-      source: job.text,
-      text: result.text,
-      cut: result.cut,
-      measured: true,
-      verified,
-      mode: job.mode,
-      measuredWidth: width,
-    });
-  };
-
-  const getIndexed = () => (job.indexedText ??= indexTextGraphemes(job.text));
-
-  // Immediate mount pass for jobs that need DOM measurement or verification
-  // (needsDOM styles, highlighted matches, or emoji): select an initial cut via
-  // Canvas with zero DOM probe mutations so sibling useLayoutEffects never
-  // thrash layout, commit it unverified (overflow-hidden) to avoid a flash of
-  // untruncated text, and let the caller schedule a batched RAF pass for DOM
-  // measurement/verification.
-  if (deferDomVerify && (needsDOM || job.emojiText || hasMatch)) {
-    const canvasMeasure = sharedCanvasMeasure ?? createCanvasMeasurerFromStyle(computed, style);
-    const localCanvasWidths = needsDOM ? new Map<string, number>() : undefined;
-    const measureText = (value: string) => {
-      if (localCanvasWidths) {
-        const localHit = localCanvasWidths.get(value);
-        if (localHit !== undefined) return localHit;
-        const measured = canvasMeasure(value);
-        localCanvasWidths.set(value, measured);
-        return measured;
-      }
-      const cached = job.widths.get(value);
-      if (cached !== undefined) return cached;
-      if (flushWidthMap) {
-        const flushHit = flushWidthMap.get(value);
-        if (flushHit !== undefined) {
-          job.widths.set(value, flushHit, value.length);
-          return flushHit;
-        }
-      }
-      const measured = canvasMeasure(value);
-      if (flushWidthMap && value.length <= MAX_CACHED_CODE_UNITS) {
-        flushWidthMap.set(value, measured);
-      }
-      job.widths.set(value, measured, value.length);
-      return measured;
-    };
-    const next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
-    if (!needsDOM) {
-      const verifyMargin = FIT_MARGIN + matchRanges.length;
-      if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
-        commit(next, true);
-        return true;
-      }
-      // Close call: Canvas can measure slightly wider than highlighted DOM
-      // shaping. Hold the full text unverified for the frame pass instead of
-      // committing an unverified cut that could shrink a `max-content` box
-      // before DOM verification runs.
-      if (next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin) {
-        setTruncation(job, fullTextState(job.text));
-        return false;
+function makeCanvasMeasurer(
+  job: MeasureJob,
+  canvasMeasure: (value: string) => number,
+  flushWidthMap: Map<string, number> | undefined,
+) {
+  return (value: string) => {
+    const cached = job.widths.get(value);
+    if (cached !== undefined) return cached;
+    if (flushWidthMap) {
+      const flushHit = flushWidthMap.get(value);
+      if (flushHit !== undefined) {
+        job.widths.set(value, flushHit, value.length);
+        return flushHit;
       }
     }
-    commit(next, false, false);
-    return false;
-  }
+    const measured = canvasMeasure(value);
+    if (flushWidthMap && value.length <= MAX_CACHED_CODE_UNITS) {
+      flushWidthMap.set(value, measured);
+    }
+    job.widths.set(value, measured, value.length);
+    return measured;
+  };
+}
 
-  const session = createMeasurementSession(job.element, computed, job.query, {
-    emojiText: job.emojiText,
-    // The component isolates the text in a bdi with the ellipsis first, and
-    // an end-mode cut that keeps the end; the probe draws the same structure.
+function commitJobResult(
+  job: MeasureJob,
+  width: number,
+  result: TruncationResult,
+  verified: boolean,
+  markCompleted = true,
+) {
+  if (markCompleted) job.completedWidth = width;
+  setTruncation(job, {
+    source: job.text,
+    text: result.text,
+    cut: result.cut,
+    measured: true,
+    verified,
+    mode: job.mode,
+    measuredWidth: width,
+  });
+}
+
+function commitZeroWidth(job: MeasureJob) {
+  job.completedWidth = undefined;
+  if (job.lastNeedsDOM || job.lastHasMatch) {
+    job.lastNeedsDOM = false;
+    job.lastHasMatch = false;
+    job.resolutionNeedChanged?.();
+  }
+  setTruncation(job, fullTextState(job.text));
+}
+
+function createProbeConfig(
+  job: MeasureJob,
+  computed: CSSStyleDeclaration,
+  style: StyleSnapshot,
+  matchRanges: readonly MatchRange[],
+): DomProbeConfig {
+  return {
+    box: computeProbeBoxWidth(computed),
+    element: job.element,
+    computed,
+    style,
+    lang: style.lang,
+    originalText: job.text,
+    query: job.query,
+    fullTextMatches: matchRanges,
+    hasHighlights: matchRanges.length > 0,
     isolate: (cut) => needsBdiIsolation({
       mode: job.mode,
       startEllipsis: job.startEllipsis,
       cut,
       sourceLength: job.text.length,
     }),
-    lang: style.lang,
-    matchRanges,
-    needsDOM,
-    originalText: job.text,
-    sharedCanvasMeasure,
-    style,
-  });
-
-  // The DOM probe draws a query's highlight from the candidate's cut, so a
-  // DOM width belongs to the cut. Canvas ignores markup: its widths stay
-  // keyed by the string. Verified widths are always drawn in the DOM.
-  const highlighted = !!job.query?.trim();
-  const primaryByCut = highlighted && needsDOM;
-
-  const measureText = (value: string, cut?: TruncationCut) => {
-    const key = widthCacheKey(value, cut, primaryByCut);
-    const cached = job.widths.get(key);
-    if (cached !== undefined) return cached;
-    if (flushWidthMap) {
-      const flushHit = flushWidthMap.get(value);
-      if (flushHit !== undefined) {
-        job.widths.set(key, flushHit, value.length);
-        return flushHit;
-      }
-    }
-    const measured = session.measureText(value, cut);
-    if (flushWidthMap && value.length <= MAX_CACHED_CODE_UNITS) {
-      flushWidthMap.set(value, measured);
-    }
-    // Component-local, bounded by both entries and retained text size.
-    // Evict between measurements; no global strings survive unmount.
-    job.widths.set(key, measured, value.length);
-    return measured;
   };
-
-  const fitBudget = width + CSS_PX_EPSILON;
-  try {
-    if (!session.verifyText) {
-      const next = truncatePrepared({ text: job.text, maxWidth: fitBudget, mode: side, measureText }, getIndexed);
-      commit(next, needsDOM);
-      return true;
-    }
-
-    const select = (budget: number, measure: (value: string, cut?: TruncationCut) => number = measureText) =>
-      truncatePrepared({ text: job.text, maxWidth: budget, mode: side, measureText: measure }, getIndexed);
-    const verify = ({ text: value, cut }: TruncationResult) => {
-      const key = widthCacheKey(value, cut ?? undefined, highlighted);
-      const cached = job.verifiedWidths.get(key);
-      if (cached !== undefined) return cached;
-      const actual = session.verifyText?.(value, cut ?? undefined);
-      if (actual === undefined) return undefined;
-      job.verifiedWidths.set(key, actual, value.length);
-      return actual;
-    };
-
-    let next = select(fitBudget);
-    const verifyMargin = FIT_MARGIN + (session.matchCount ?? 0);
-    // Text that fits by a clear margin needs no DOM verification: a
-    // highlight span can paint up to about a pixel wider than Canvas measured
-    // (WebKit), emoji widths can differ more.
-    if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
-      commit(next, true);
-      return true;
-    }
-    // Symmetric close call: Canvas can also measure slightly wider than the
-    // DOM renders highlighted spans (e.g. WebKit kerning splits), so verify
-    // whether the uncut text actually fits before accepting a Canvas cut.
-    if (next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin) {
-      const full: TruncationResult = { text: job.text, cut: null, truncated: false };
-      const fullActual = verify(full);
-      if (fullActual !== undefined && fullActual > 0 && fullActual <= fitBudget) {
-        commit(full, true);
-        return true;
-      }
-    }
-    let budget = width;
-    let verified = false;
-    for (let refinement = 0; ; refinement++) {
-      const actual = verify(next);
-      if (next.text === TRUNCATION_MARKER || actual === undefined || actual <= fitBudget) {
-        verified = actual !== undefined && actual <= fitBudget;
-        break;
-      }
-      if (refinement >= 2) {
-        next = select(fitBudget, session.measureExact!);
-        const exactActual = verify(next);
-        verified = exactActual !== undefined && exactActual <= fitBudget;
-        break;
-      }
-      budget = Math.min(budget, width - (actual - measureText(next.text, next.cut ?? undefined)));
-      if (budget <= 0) {
-        next = select(fitBudget, session.measureExact!);
-        const exactActual = verify(next);
-        verified = exactActual !== undefined && exactActual <= fitBudget;
-        break;
-      }
-      next = select(budget);
-    }
-    commit(next, verified);
-    return true;
-  } finally {
-    session.dispose();
-  }
 }
 
 interface PendingVerifyItem {
   item: MeasureWorkItem;
-  side: TruncationSide;
   highlighted: boolean;
   fitBudget: number;
   budget: number;
@@ -696,7 +559,6 @@ interface PendingVerifyItem {
   closeCall: boolean;
   measureText: (value: string, cut?: TruncationCut) => number;
   select: (budget: number) => TruncationResult;
-  commit: (result: TruncationResult, verified: boolean) => void;
   config: DomProbeConfig;
   probe: HTMLElement | null;
   fullProbe: HTMLElement | null;
@@ -721,120 +583,16 @@ interface PendingDomItem {
   cache: BoundedWidthCache;
   localWidths: Map<string, number>;
   getIndexed: () => IndexedText;
-  commit: (result: TruncationResult, verified: boolean) => void;
   missing: PendingDomProbe | null;
   probe: HTMLElement | null;
   useVerifiedCache: boolean;
 }
 
-function graphemeCountForOffset(indexed: IndexedText, offset: number): number {
-  if (!indexed.offsets) return offset;
-  let lo = 0;
-  let hi = indexed.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (indexed.offsets[mid]! < offset) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-function collectSpeculativeProbes(
-  entry: PendingDomItem,
-  canvasMeasure: (value: string) => number,
-): PendingDomProbe[] {
-  const { job } = entry.item;
-  const probes: PendingDomProbe[] = [];
-  const seen = new Set<string>();
-  const add = (value: string, cut?: TruncationCut) => {
-    const key = widthCacheKey(value, cut, entry.highlighted);
-    if (seen.has(key) || entry.localWidths.has(key) || entry.cache.get(key) !== undefined) return;
-    seen.add(key);
-    probes.push({ value, cut, key });
-  };
-
-  add(job.text, undefined);
-  if (job.text.length > 2048) {
-    add(TRUNCATION_MARKER, { prefixEnd: 0, suffixStart: job.text.length });
-    return probes;
-  }
-
-  const canvasLocal = new Map<string, number>();
-  const measureCanvas = (value: string) => {
-    const hit = canvasLocal.get(value);
-    if (hit !== undefined) return hit;
-    const w = canvasMeasure(value);
-    canvasLocal.set(value, w);
-    return w;
-  };
-  const guess = truncatePrepared(
-    { text: job.text, maxWidth: entry.fitBudget, mode: entry.side, measureText: measureCanvas },
-    entry.getIndexed,
-  );
-  if (guess.cut === null) {
-    // Only pre-probe marker if Canvas was close to the box width.
-    if (measureCanvas(job.text) >= entry.fitBudget * 0.75) {
-      add(TRUNCATION_MARKER, { prefixEnd: 0, suffixStart: job.text.length });
-    }
-    return probes;
-  }
-
-  add(TRUNCATION_MARKER, { prefixEnd: 0, suffixStart: job.text.length });
-  const indexed = entry.getIndexed();
-  const maxEdge = indexed.length - 1;
-  if (maxEdge <= 0) return probes;
-
-  if (entry.side === "end" || entry.side === "start") {
-    const fromEnd = entry.side === "start";
-    const g = fromEnd
-      ? indexed.length - graphemeCountForOffset(indexed, guess.cut.suffixStart)
-      : graphemeCountForOffset(indexed, guess.cut.prefixEnd);
-    for (let d = -2; d <= 2; d++) {
-      const c = g + d;
-      if (c < 1 || c > maxEdge) continue;
-      if (fromEnd) {
-        add(TRUNCATION_MARKER + sliceSuffix(indexed, c), {
-          prefixEnd: 0,
-          suffixStart: suffixStartOffset(indexed, c),
-        });
-      } else {
-        add(slicePrefix(indexed, c) + TRUNCATION_MARKER, {
-          prefixEnd: prefixEndOffset(indexed, c),
-          suffixStart: job.text.length,
-        });
-      }
-    }
-    return probes;
-  }
-
-  // Middle mode: pre-probe prefix/suffix neighborhoods and combined candidates.
-  const p = graphemeCountForOffset(indexed, guess.cut.prefixEnd);
-  const s = indexed.length - graphemeCountForOffset(indexed, guess.cut.suffixStart);
-  for (let d = -1; d <= 1; d++) {
-    const pc = p + d;
-    if (pc >= 1 && pc <= maxEdge) add(slicePrefix(indexed, pc), undefined);
-    const sc = s + d;
-    if (sc >= 1 && sc <= maxEdge) add(sliceSuffix(indexed, sc), undefined);
-  }
-  const pairs: Array<[number, number]> = [
-    [p, s],
-    [p + 1, s],
-    [p, s + 1],
-    [p - 1, s],
-    [p, s - 1],
-  ];
-  for (let i = 0; i < pairs.length; i++) {
-    const [pc, sc] = pairs[i]!;
-    if (pc < 0 || sc < 0 || pc + sc >= indexed.length) continue;
-    add(
-      slicePrefix(indexed, pc) + TRUNCATION_MARKER + sliceSuffix(indexed, sc),
-      { prefixEnd: prefixEndOffset(indexed, pc), suffixStart: suffixStartOffset(indexed, sc) },
-    );
-  }
-  return probes;
-}
-
-function flushDomItems(items: MeasureWorkItem[], flush: FlushContext, useVerifiedCache: boolean): void {
+function flushDomItems(
+  items: MeasureWorkItem[],
+  useVerifiedCache: boolean,
+  recordError: (err: unknown) => void,
+): void {
   if (items.length === 0) return;
 
   const entries: PendingDomItem[] = [];
@@ -842,64 +600,33 @@ function flushDomItems(items: MeasureWorkItem[], flush: FlushContext, useVerifie
     const item = items[i]!;
     const { job, width, computed, style } = item;
     if (!job.active || width <= 0 || !computed || !style) continue;
-
-    const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
-    const hasMatch = matchRanges.length > 0;
-    const needsDOM = !useVerifiedCache;
-    if (!useVerifiedCache && (job.lastNeedsDOM !== needsDOM || job.lastHasMatch !== hasMatch)) {
-      job.lastNeedsDOM = needsDOM;
-      job.lastHasMatch = hasMatch;
-      job.resolutionNeedChanged?.();
-    }
-
-    const side: TruncationSide = job.mode === "middle"
-      ? "middle"
-      : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
-    const highlighted = !!job.query?.trim();
-    const fitBudget = width + CSS_PX_EPSILON;
-    const config: DomProbeConfig = {
-      box: computeProbeBoxWidth(computed),
-      element: job.element,
-      computed,
-      style,
-      lang: style.lang,
-      originalText: job.text,
-      query: job.query,
-      fullTextMatches: matchRanges,
-      hasHighlights: hasMatch,
-      isolate: (cut) => needsBdiIsolation({
-        mode: job.mode,
-        startEllipsis: job.startEllipsis,
-        cut,
-        sourceLength: job.text.length,
-      }),
-    };
-    const commit = (result: TruncationResult, verified: boolean) => {
-      job.completedWidth = width;
-      setTruncation(job, {
-        source: job.text,
-        text: result.text,
-        cut: result.cut,
-        measured: true,
-        verified,
-        mode: job.mode,
-        measuredWidth: width,
+    try {
+      const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
+      const hasMatch = matchRanges.length > 0;
+      if (!useVerifiedCache && (!job.lastNeedsDOM || job.lastHasMatch !== hasMatch)) {
+        job.lastNeedsDOM = true;
+        job.lastHasMatch = hasMatch;
+        job.resolutionNeedChanged?.();
+      }
+      const side: TruncationSide = job.mode === "middle"
+        ? "middle"
+        : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
+      entries.push({
+        item,
+        side,
+        highlighted: !!job.query?.trim(),
+        fitBudget: width + CSS_PX_EPSILON,
+        config: createProbeConfig(job, computed, style, matchRanges),
+        cache: useVerifiedCache ? job.verifiedWidths : job.widths,
+        localWidths: new Map(),
+        getIndexed: () => (job.indexedText ??= indexTextGraphemes(job.text)),
+        missing: null,
+        probe: null,
+        useVerifiedCache,
       });
-    };
-    entries.push({
-      item,
-      side,
-      highlighted,
-      fitBudget,
-      config,
-      cache: useVerifiedCache ? job.verifiedWidths : job.widths,
-      localWidths: new Map(),
-      getIndexed: () => (job.indexedText ??= indexTextGraphemes(job.text)),
-      commit,
-      missing: null,
-      probe: null,
-      useVerifiedCache,
-    });
+    } catch (err) {
+      recordError(err);
+    }
   }
   if (entries.length === 0) return;
 
@@ -914,50 +641,8 @@ function flushDomItems(items: MeasureWorkItem[], flush: FlushContext, useVerifie
   };
 
   try {
-    // Round 0: speculative Canvas-seeded multi-probe batch across all DOM items
-    // in a single write-all / read-all layout pass.
-    const round0Reads: Array<{ entry: PendingDomItem; probe: HTMLElement; spec: PendingDomProbe }> = [];
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i]!;
-      const { computed, style } = entry.item;
-      let canvasMeasure: ((value: string) => number) | undefined;
-      if (flush.canvasMeasurers) {
-        const key = canvasStyleKey(style!);
-        canvasMeasure = flush.canvasMeasurers.get(key);
-        if (!canvasMeasure) {
-          canvasMeasure = createCanvasMeasurerFromStyle(computed!, style!);
-          flush.canvasMeasurers.set(key, canvasMeasure);
-        }
-      } else {
-        canvasMeasure = createCanvasMeasurerFromStyle(computed!, style!);
-      }
-      const specs = collectSpeculativeProbes(entry, canvasMeasure);
-      if (specs.length === 0) continue;
-      const root = getRoot(entry.item.job.element.ownerDocument);
-      for (let j = 0; j < specs.length; j++) {
-        const spec = specs[j]!;
-        const probe = createStyledProbe(entry.config);
-        populateProbe(probe, entry.config, spec.value, spec.cut);
-        root.append(probe);
-        if (j === 0) entry.probe = probe;
-        round0Reads.push({ entry, probe, spec });
-      }
-    }
-
-    if (round0Reads.length > 0) {
-      for (const [doc, root] of roots) {
-        if (!root.isConnected) doc.body.append(root);
-      }
-      for (let i = 0; i < round0Reads.length; i++) {
-        const { entry, probe, spec } = round0Reads[i]!;
-        const measured = readProbeWidth(probe, entry.config.box, entry.config.hasHighlights);
-        entry.localWidths.set(spec.key, measured);
-        entry.cache.set(spec.key, measured, spec.value.length);
-      }
-    }
-
-    // Subsequent lockstep rounds: run truncatePrepared against cached widths;
-    // any stragglers that miss share one layout per round until all finish.
+    // Lockstep rounds: run truncatePrepared against cached widths; all items
+    // that miss share one write-all / read-all layout pass per round.
     let active = entries;
     while (active.length > 0) {
       const nextActive: PendingDomItem[] = [];
@@ -989,44 +674,341 @@ function flushDomItems(items: MeasureWorkItem[], flush: FlushContext, useVerifie
               nextActive.push(entry);
               continue;
             }
-            entry.commit(result, finalActual <= entry.fitBudget);
+            commitJobResult(entry.item.job, entry.item.width, result, finalActual <= entry.fitBudget);
           } else {
-            entry.commit(result, true);
+            commitJobResult(entry.item.job, entry.item.width, result, true);
           }
-        } catch (error) {
-          if (error !== CACHE_MISS) throw error;
-          nextActive.push(entry);
+        } catch (err) {
+          if (err === CACHE_MISS) {
+            nextActive.push(entry);
+          } else {
+            recordError(err);
+          }
         }
       }
 
       if (nextActive.length === 0) break;
 
-      // Write phase: populate one probe per straggler before any read.
+      // Write phase: populate one reusable probe per straggler before any read.
+      const toRead: PendingDomItem[] = [];
       for (let i = 0; i < nextActive.length; i++) {
         const entry = nextActive[i]!;
-        const missing = entry.missing!;
-        const root = getRoot(entry.item.job.element.ownerDocument);
-        if (!entry.probe) {
-          entry.probe = createStyledProbe(entry.config);
-          root.append(entry.probe);
+        try {
+          const missing = entry.missing!;
+          const root = getRoot(entry.item.job.element.ownerDocument);
+          if (!entry.probe) {
+            entry.probe = createStyledProbe(entry.config);
+            root.append(entry.probe);
+          }
+          populateProbe(entry.probe, entry.config, missing.value, missing.cut);
+          toRead.push(entry);
+        } catch (err) {
+          recordError(err);
         }
-        populateProbe(entry.probe, entry.config, missing.value, missing.cut);
       }
+
       for (const [doc, root] of roots) {
         if (!root.isConnected) doc.body.append(root);
       }
+
       // Read phase: one single layout across all remaining stragglers.
-      for (let i = 0; i < nextActive.length; i++) {
-        const entry = nextActive[i]!;
-        const missing = entry.missing!;
-        const measured = readProbeWidth(entry.probe!, entry.config.box, entry.config.hasHighlights);
-        entry.localWidths.set(missing.key, measured);
-        entry.cache.set(missing.key, measured, missing.value.length);
+      const surviving: PendingDomItem[] = [];
+      for (let i = 0; i < toRead.length; i++) {
+        const entry = toRead[i]!;
+        try {
+          const missing = entry.missing!;
+          const measured = readProbeWidth(entry.probe!, entry.config.box, entry.config.hasHighlights);
+          entry.localWidths.set(missing.key, measured);
+          entry.cache.set(missing.key, measured, missing.value.length);
+          surviving.push(entry);
+        } catch (err) {
+          recordError(err);
+        }
       }
-      active = nextActive;
+      active = surviving;
     }
   } finally {
     for (const root of roots.values()) root.remove();
+  }
+}
+
+function flushBatch(batch: MeasureJob[]): void {
+  if (batch.length === 0) return;
+
+  let firstError: unknown;
+  let hasError = false;
+  const recordError = (err: unknown) => {
+    if (!hasError) {
+      hasError = true;
+      firstError = err;
+    }
+  };
+
+  const multi = batch.length > 1;
+  const flush: FlushContext = {
+    dpr: window.devicePixelRatio,
+    docLang: undefined,
+    langCache: multi ? new Map() : undefined,
+    canvasMeasurers: multi ? new Map() : undefined,
+    canvasWidths: multi ? new Map() : undefined,
+  };
+
+  // Phase 1: layout & computed-style reads only.
+  const work: MeasureWorkItem[] = [];
+  for (let i = 0; i < batch.length; i++) {
+    try {
+      const item = readJobLayout(batch[i]!, flush);
+      if (item) work.push(item);
+    } catch (err) {
+      recordError(err);
+    }
+  }
+  if (work.length === 0) {
+    if (hasError) throw firstError;
+    return;
+  }
+
+  // Phase 2a: zero-width, plain Canvas-only, and Canvas selection for verified
+  // items (zero DOM writes). Collect items needing DOM verification or exact DOM.
+  const domItems: MeasureWorkItem[] = [];
+  const pendingVerify: PendingVerifyItem[] = [];
+
+  for (let i = 0; i < work.length; i++) {
+    const item = work[i]!;
+    const { job, width, computed, style } = item;
+    if (!job.active) continue;
+    try {
+      if (width <= 0 || !computed || !style) {
+        commitZeroWidth(job);
+        continue;
+      }
+
+      const needsDOM = needsDomMeasurement(style);
+      if (needsDOM) {
+        domItems.push(item);
+        continue;
+      }
+
+      const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
+      const hasMatch = matchRanges.length > 0;
+      if (job.lastNeedsDOM !== false || job.lastHasMatch !== hasMatch) {
+        job.lastNeedsDOM = false;
+        job.lastHasMatch = hasMatch;
+        job.resolutionNeedChanged?.();
+      }
+
+      const { canvasMeasure, flushWidthMap } = getSharedCanvasMeasure(computed, style, flush);
+      const measureText = makeCanvasMeasurer(job, canvasMeasure, flushWidthMap);
+      const side: TruncationSide = job.mode === "middle"
+        ? "middle"
+        : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
+      const getIndexed = () => (job.indexedText ??= indexTextGraphemes(job.text));
+      const fitBudget = width + CSS_PX_EPSILON;
+
+      if (!job.emojiText && !hasMatch) {
+        const next = truncatePrepared({ text: job.text, maxWidth: fitBudget, mode: side, measureText }, getIndexed);
+        commitJobResult(job, width, next, false);
+        continue;
+      }
+
+      const select = (budget: number) =>
+        truncatePrepared({ text: job.text, maxWidth: budget, mode: side, measureText }, getIndexed);
+      const next = select(fitBudget);
+      const verifyMargin = FIT_MARGIN + matchRanges.length;
+      if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
+        commitJobResult(job, width, next, true);
+        continue;
+      }
+
+      const closeCall = next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin;
+      pendingVerify.push({
+        item,
+        highlighted: !!job.query?.trim(),
+        fitBudget,
+        budget: width,
+        refinement: 0,
+        next,
+        closeCall,
+        measureText,
+        select,
+        config: createProbeConfig(job, computed, style, matchRanges),
+        probe: null,
+        fullProbe: null,
+        pendingFullKey: null,
+        pendingNextKey: null,
+      });
+    } catch (err) {
+      recordError(err);
+    }
+  }
+
+  // Phase 2b: batched DOM verification across all pending Canvas-verify items
+  // in lockstep write-all / read-all rounds behind one shared measurement root.
+  if (pendingVerify.length > 0) {
+    const roots = new Map<Document, HTMLElement>();
+    const exactFallback: MeasureWorkItem[] = [];
+    let active = pendingVerify;
+    try {
+      while (active.length > 0) {
+        const needsRead: PendingVerifyItem[] = [];
+        const readyToAdvance: PendingVerifyItem[] = [];
+        // Write pass: prepare all uncached probes before any geometry read.
+        for (let i = 0; i < active.length; i++) {
+          const entry = active[i]!;
+          const { job } = entry.item;
+          entry.pendingFullKey = null;
+          entry.pendingNextKey = null;
+          try {
+            if (entry.closeCall) {
+              const fullKey = widthCacheKey(job.text, undefined, entry.highlighted);
+              if (job.verifiedWidths.get(fullKey) === undefined) {
+                const doc = job.element.ownerDocument;
+                let root = roots.get(doc);
+                if (!root) {
+                  root = createInlineMeasurementRoot(doc);
+                  roots.set(doc, root);
+                }
+                if (!entry.fullProbe) {
+                  entry.fullProbe = createStyledProbe(entry.config);
+                  root.append(entry.fullProbe);
+                }
+                populateProbe(entry.fullProbe, entry.config, job.text, undefined);
+                entry.pendingFullKey = fullKey;
+              }
+            }
+
+            const nextKey = widthCacheKey(entry.next.text, entry.next.cut ?? undefined, entry.highlighted);
+            if (job.verifiedWidths.get(nextKey) === undefined) {
+              const doc = job.element.ownerDocument;
+              let root = roots.get(doc);
+              if (!root) {
+                root = createInlineMeasurementRoot(doc);
+                roots.set(doc, root);
+              }
+              if (!entry.probe) {
+                entry.probe = createStyledProbe(entry.config);
+                root.append(entry.probe);
+              }
+              populateProbe(entry.probe, entry.config, entry.next.text, entry.next.cut ?? undefined);
+              entry.pendingNextKey = nextKey;
+            }
+
+            if (entry.pendingFullKey !== null || entry.pendingNextKey !== null) {
+              needsRead.push(entry);
+            } else {
+              readyToAdvance.push(entry);
+            }
+          } catch (err) {
+            recordError(err);
+          }
+        }
+
+        if (needsRead.length > 0) {
+          for (const [doc, root] of roots) {
+            if (!root.isConnected) doc.body.append(root);
+          }
+          // Read pass: one single layout across all pending components.
+          for (let i = 0; i < needsRead.length; i++) {
+            const entry = needsRead[i]!;
+            const { job } = entry.item;
+            try {
+              if (entry.pendingFullKey !== null && entry.fullProbe) {
+                const fullActual = readProbeWidth(entry.fullProbe, entry.config.box, entry.config.hasHighlights);
+                job.verifiedWidths.set(entry.pendingFullKey, fullActual, job.text.length);
+              }
+              if (entry.pendingNextKey !== null && entry.probe) {
+                const actual = readProbeWidth(entry.probe, entry.config.box, entry.config.hasHighlights);
+                job.verifiedWidths.set(entry.pendingNextKey, actual, entry.next.text.length);
+              }
+              readyToAdvance.push(entry);
+            } catch (err) {
+              recordError(err);
+            }
+          }
+        }
+
+        // Advance pass: evaluate results and queue only stragglers for next round.
+        const nextActive: PendingVerifyItem[] = [];
+        for (let i = 0; i < readyToAdvance.length; i++) {
+          const entry = readyToAdvance[i]!;
+          const { job, width } = entry.item;
+          try {
+            if (entry.closeCall) {
+              entry.closeCall = false;
+              const fullKey = widthCacheKey(job.text, undefined, entry.highlighted);
+              const fullActual = job.verifiedWidths.get(fullKey);
+              if (fullActual !== undefined && fullActual > 0 && fullActual <= entry.fitBudget) {
+                commitJobResult(job, width, { text: job.text, cut: null, truncated: false }, true);
+                continue;
+              }
+            }
+
+            const nextKey = widthCacheKey(entry.next.text, entry.next.cut ?? undefined, entry.highlighted);
+            const actual = job.verifiedWidths.get(nextKey);
+            if (entry.next.text === TRUNCATION_MARKER || actual === undefined || actual <= entry.fitBudget) {
+              commitJobResult(job, width, entry.next, actual !== undefined && actual <= entry.fitBudget);
+              continue;
+            }
+            if (entry.refinement >= 2) {
+              exactFallback.push(entry.item);
+              continue;
+            }
+            entry.budget = Math.min(entry.budget, width - (actual - entry.measureText(entry.next.text, entry.next.cut ?? undefined)));
+            if (entry.budget <= 0) {
+              exactFallback.push(entry.item);
+              continue;
+            }
+            entry.next = entry.select(entry.budget);
+            entry.refinement += 1;
+            nextActive.push(entry);
+          } catch (err) {
+            recordError(err);
+          }
+        }
+        active = nextActive;
+      }
+    } finally {
+      for (const root of roots.values()) root.remove();
+    }
+
+    if (exactFallback.length > 0) {
+      flushDomItems(exactFallback, true, recordError);
+    }
+  }
+
+  // Phase 2c: DOM-primary items batched across all pending components.
+  if (domItems.length > 0) {
+    flushDomItems(domItems, false, recordError);
+  }
+
+  if (hasError) throw firstError;
+}
+
+function flushPrePaint() {
+  prePaintScheduled = false;
+  if (prePaintJobs.size === 0) return;
+  const jobs = Array.from(prePaintJobs);
+  prePaintJobs.clear();
+  for (let i = 0; i < jobs.length; i++) {
+    pendingJobs.delete(jobs[i]!);
+  }
+  if (pendingJobs.size === 0 && batchScheduled) {
+    batchScheduled = false;
+    scheduledCancelFn?.call(window, batchRafId);
+    batchRafId = 0;
+    scheduledRafFn = null;
+    scheduledCancelFn = null;
+  }
+  flushSync(() => {
+    flushBatch(jobs);
+  });
+}
+
+function schedulePrePaint(job: MeasureJob) {
+  prePaintJobs.add(job);
+  if (!prePaintScheduled) {
+    prePaintScheduled = true;
+    queueMicrotask(flushPrePaint);
   }
 }
 
@@ -1039,301 +1021,73 @@ function flushJobs() {
 
   const batch = Array.from(pendingJobs);
   pendingJobs.clear();
-
-  const multi = batch.length > 1;
-  const flush: FlushContext = {
-    dpr: window.devicePixelRatio,
-    docLang: undefined,
-    langCache: multi ? new Map() : undefined,
-    canvasMeasurers: multi ? new Map() : undefined,
-    canvasWidths: multi ? new Map() : undefined,
-  };
-
-  // Phase 1: layout & computed-style reads only
-  const work: MeasureWorkItem[] = [];
   for (let i = 0; i < batch.length; i++) {
-    const item = readJobLayout(batch[i], flush);
-    if (item) work.push(item);
+    prePaintJobs.delete(batch[i]!);
   }
-  if (work.length === 0) return;
-
-  // Phase 2a: run zero-width, Canvas-only, and Canvas-selection passes with
-  // zero DOM mutations; collect items needing DOM verification or exact DOM.
-  const domItems: MeasureWorkItem[] = [];
-  const pendingVerify: PendingVerifyItem[] = [];
-
-  for (let i = 0; i < work.length; i++) {
-    const item = work[i]!;
-    const { job, width, computed, style } = item;
-    if (!job.active) continue;
-    if (width <= 0 || !computed || !style) {
-      executeJobMeasurement(item, flush);
-      continue;
-    }
-
-    const needsDOM = needsDomMeasurement(style);
-    if (needsDOM) {
-      domItems.push(item);
-      continue;
-    }
-
-    const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
-    const hasMatch = matchRanges.length > 0;
-    if (!job.emojiText && !hasMatch) {
-      executeJobMeasurement(item, flush);
-      continue;
-    }
-
-    if (job.lastNeedsDOM !== false || job.lastHasMatch !== hasMatch) {
-      job.lastNeedsDOM = false;
-      job.lastHasMatch = hasMatch;
-      job.resolutionNeedChanged?.();
-    }
-
-    let sharedCanvasMeasure: ((value: string) => number) | undefined;
-    let flushWidthMap: Map<string, number> | undefined;
-    if (flush.canvasMeasurers && flush.canvasWidths) {
-      const key = canvasStyleKey(style);
-      sharedCanvasMeasure = flush.canvasMeasurers.get(key);
-      if (!sharedCanvasMeasure) {
-        sharedCanvasMeasure = createCanvasMeasurerFromStyle(computed, style);
-        flush.canvasMeasurers.set(key, sharedCanvasMeasure);
-      }
-      flushWidthMap = flush.canvasWidths.get(key);
-      if (!flushWidthMap) {
-        flushWidthMap = new Map();
-        flush.canvasWidths.set(key, flushWidthMap);
-      }
-    }
-    const canvasMeasure = sharedCanvasMeasure ?? createCanvasMeasurerFromStyle(computed, style);
-    const measureText = (value: string) => {
-      const cached = job.widths.get(value);
-      if (cached !== undefined) return cached;
-      if (flushWidthMap) {
-        const flushHit = flushWidthMap.get(value);
-        if (flushHit !== undefined) {
-          job.widths.set(value, flushHit, value.length);
-          return flushHit;
-        }
-      }
-      const measured = canvasMeasure(value);
-      if (flushWidthMap && value.length <= MAX_CACHED_CODE_UNITS) {
-        flushWidthMap.set(value, measured);
-      }
-      job.widths.set(value, measured, value.length);
-      return measured;
-    };
-
-    const side: TruncationSide = job.mode === "middle"
-      ? "middle"
-      : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
-    const getIndexed = () => (job.indexedText ??= indexTextGraphemes(job.text));
-    const select = (budget: number) =>
-      truncatePrepared({ text: job.text, maxWidth: budget, mode: side, measureText }, getIndexed);
-    const commit = (result: TruncationResult, verified: boolean) => {
-      job.completedWidth = width;
-      setTruncation(job, {
-        source: job.text,
-        text: result.text,
-        cut: result.cut,
-        measured: true,
-        verified,
-        mode: job.mode,
-        measuredWidth: width,
-      });
-    };
-
-    const fitBudget = width + CSS_PX_EPSILON;
-    const next = select(fitBudget);
-    const verifyMargin = FIT_MARGIN + matchRanges.length;
-    if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
-      commit(next, true);
-      continue;
-    }
-
-    const highlighted = !!job.query?.trim();
-    const closeCall = next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin;
-    const config: DomProbeConfig = {
-      box: computeProbeBoxWidth(computed),
-      element: job.element,
-      computed,
-      style,
-      lang: style.lang,
-      originalText: job.text,
-      query: job.query,
-      fullTextMatches: matchRanges,
-      hasHighlights: hasMatch,
-      isolate: (cut) => needsBdiIsolation({
-        mode: job.mode,
-        startEllipsis: job.startEllipsis,
-        cut,
-        sourceLength: job.text.length,
-      }),
-    };
-
-    pendingVerify.push({
-      item,
-      side,
-      highlighted,
-      fitBudget,
-      budget: width,
-      refinement: 0,
-      next,
-      closeCall,
-      measureText,
-      select,
-      commit,
-      config,
-      probe: null,
-      fullProbe: null,
-      pendingFullKey: null,
-      pendingNextKey: null,
-    });
-  }
-
-  // Phase 2b: batched DOM verification across all pending Canvas-verify items
-  // in lockstep write-all / read-all rounds behind one shared measurement root.
-  if (pendingVerify.length > 0) {
-    const roots = new Map<Document, HTMLElement>();
-    const exactFallback: MeasureWorkItem[] = [];
-    let active = pendingVerify;
-    try {
-      while (active.length > 0) {
-        const needsRead: PendingVerifyItem[] = [];
-        // Write pass: prepare all uncached probes before any geometry read.
-        for (let i = 0; i < active.length; i++) {
-          const entry = active[i]!;
-          const { job } = entry.item;
-          entry.pendingFullKey = null;
-          entry.pendingNextKey = null;
-
-          if (entry.closeCall) {
-            const fullKey = widthCacheKey(job.text, undefined, entry.highlighted);
-            const cachedFull = job.verifiedWidths.get(fullKey);
-            if (cachedFull === undefined) {
-              const doc = job.element.ownerDocument;
-              let root = roots.get(doc);
-              if (!root) {
-                root = createInlineMeasurementRoot(doc);
-                roots.set(doc, root);
-              }
-              if (!entry.fullProbe) {
-                entry.fullProbe = createStyledProbe(entry.config);
-                root.append(entry.fullProbe);
-              }
-              populateProbe(entry.fullProbe, entry.config, job.text, undefined);
-              entry.pendingFullKey = fullKey;
-            }
-          }
-
-          const nextKey = widthCacheKey(entry.next.text, entry.next.cut ?? undefined, entry.highlighted);
-          const cachedNext = job.verifiedWidths.get(nextKey);
-          if (cachedNext === undefined) {
-            const doc = job.element.ownerDocument;
-            let root = roots.get(doc);
-            if (!root) {
-              root = createInlineMeasurementRoot(doc);
-              roots.set(doc, root);
-            }
-            if (!entry.probe) {
-              entry.probe = createStyledProbe(entry.config);
-              root.append(entry.probe);
-            }
-            populateProbe(entry.probe, entry.config, entry.next.text, entry.next.cut ?? undefined);
-            entry.pendingNextKey = nextKey;
-          }
-
-          if (entry.pendingFullKey !== null || entry.pendingNextKey !== null) {
-            needsRead.push(entry);
-          }
-        }
-
-        if (needsRead.length > 0) {
-          for (const [doc, root] of roots) {
-            if (!root.isConnected) doc.body.append(root);
-          }
-          // Read pass: one single layout across all pending components.
-          for (let i = 0; i < needsRead.length; i++) {
-            const entry = needsRead[i]!;
-            const { job } = entry.item;
-            if (entry.pendingFullKey !== null && entry.fullProbe) {
-              const fullActual = readProbeWidth(entry.fullProbe, entry.config.box, entry.config.hasHighlights);
-              job.verifiedWidths.set(entry.pendingFullKey, fullActual, job.text.length);
-            }
-            if (entry.pendingNextKey !== null && entry.probe) {
-              const actual = readProbeWidth(entry.probe, entry.config.box, entry.config.hasHighlights);
-              job.verifiedWidths.set(entry.pendingNextKey, actual, entry.next.text.length);
-            }
-          }
-        }
-
-        // Advance pass: evaluate results and queue only stragglers for next round.
-        const nextActive: PendingVerifyItem[] = [];
-        for (let i = 0; i < active.length; i++) {
-          const entry = active[i]!;
-          const { job, width } = entry.item;
-          if (entry.closeCall) {
-            entry.closeCall = false;
-            const fullKey = widthCacheKey(job.text, undefined, entry.highlighted);
-            const fullActual = job.verifiedWidths.get(fullKey);
-            if (fullActual !== undefined && fullActual > 0 && fullActual <= entry.fitBudget) {
-              entry.commit({ text: job.text, cut: null, truncated: false }, true);
-              continue;
-            }
-          }
-
-          const nextKey = widthCacheKey(entry.next.text, entry.next.cut ?? undefined, entry.highlighted);
-          const actual = job.verifiedWidths.get(nextKey);
-          if (entry.next.text === TRUNCATION_MARKER || actual === undefined || actual <= entry.fitBudget) {
-            entry.commit(entry.next, actual !== undefined && actual <= entry.fitBudget);
-            continue;
-          }
-          if (entry.refinement >= 2) {
-            exactFallback.push(entry.item);
-            continue;
-          }
-          entry.budget = Math.min(entry.budget, width - (actual - entry.measureText(entry.next.text, entry.next.cut ?? undefined)));
-          if (entry.budget <= 0) {
-            exactFallback.push(entry.item);
-            continue;
-          }
-          entry.next = entry.select(entry.budget);
-          entry.refinement += 1;
-          nextActive.push(entry);
-        }
-        active = nextActive;
-      }
-    } finally {
-      for (const root of roots.values()) root.remove();
-    }
-
-    if (exactFallback.length > 0) {
-      flushDomItems(exactFallback, flush, true);
-    }
-  }
-
-  // Phase 2c: DOM-primary items batched across all pending components.
-  if (domItems.length > 0) {
-    flushDomItems(domItems, flush, false);
-  }
+  flushBatch(batch);
 }
 
 /**
- * Measures a newly mounted job synchronously inside `useLayoutEffect` so that
- * modes without a CSS ellipsis fallback (`mode="middle"`) commit their cut
- * before first paint. Returns `true` when the job is fully settled, or `false`
- * when a follow-up RAF pass is still needed (zero-width box or deferred DOM
- * verification for highlighted/emoji text).
+ * Measures a newly mounted or updated `mode="middle"` job inside
+ * `useLayoutEffect` so truncation commits before first paint. Plain Canvas
+ * jobs settle synchronously; DOM-measured and DOM-verified jobs batch in a
+ * pre-paint microtask (and also register for RAF as a fallback when frames
+ * are flushed synchronously before microtasks run).
  */
 export function measureJobImmediate(job: MeasureJob): boolean {
   if (!job.active) return true;
   const flush = getImmediateFlushContext();
   const item = readJobLayout(job, flush);
   if (!item) return true;
-  if (item.width <= 0 || !item.computed || !item.style) {
+  const { width, computed, style } = item;
+  if (width <= 0 || !computed || !style) {
     return false;
   }
-  return executeJobMeasurement(item, flush, true);
+
+  const needsDOM = needsDomMeasurement(style);
+  const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
+  const hasMatch = matchRanges.length > 0;
+  if (job.lastNeedsDOM !== needsDOM || job.lastHasMatch !== hasMatch) {
+    job.lastNeedsDOM = needsDOM;
+    job.lastHasMatch = hasMatch;
+    job.resolutionNeedChanged?.();
+  }
+
+  if (needsDOM) {
+    schedulePrePaint(job);
+    return false;
+  }
+
+  const { canvasMeasure, flushWidthMap } = getSharedCanvasMeasure(computed, style, flush);
+  const measureText = makeCanvasMeasurer(job, canvasMeasure, flushWidthMap);
+  const side: TruncationSide = job.mode === "middle"
+    ? "middle"
+    : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
+  const getIndexed = () => (job.indexedText ??= indexTextGraphemes(job.text));
+  const fitBudget = width + CSS_PX_EPSILON;
+
+  if (!job.emojiText && !hasMatch) {
+    const next = truncatePrepared({ text: job.text, maxWidth: fitBudget, mode: side, measureText }, getIndexed);
+    commitJobResult(job, width, next, false);
+    return true;
+  }
+
+  const next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
+  const verifyMargin = FIT_MARGIN + matchRanges.length;
+  if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
+    commitJobResult(job, width, next, true);
+    return true;
+  }
+  // Close call: Canvas can measure slightly wider than highlighted DOM
+  // shaping. Hold the full text unverified until DOM verification runs so a
+  // `max-content` box does not shrink prematurely.
+  if (next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin) {
+    setTruncation(job, fullTextState(job.text));
+  } else {
+    commitJobResult(job, width, next, false, false);
+  }
+  schedulePrePaint(job);
+  return false;
 }
 
 export function scheduleJob(job: MeasureJob, forceReschedule = false) {
@@ -1356,6 +1110,7 @@ export function scheduleJob(job: MeasureJob, forceReschedule = false) {
 
 export function cancelJob(job: MeasureJob) {
   pendingJobs.delete(job);
+  prePaintJobs.delete(job);
   if (pendingJobs.size === 0 && batchScheduled) {
     batchScheduled = false;
     scheduledCancelFn?.call(window, batchRafId);

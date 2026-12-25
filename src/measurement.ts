@@ -1,13 +1,11 @@
 import {
   createCanvasTextMeasurer,
-  createInlineMeasurementRoot,
   parseCssPixelValue,
 } from "inline-measure";
 import { NON_ASCII } from "./graphemes.js";
 import {
   createHighlightNodes,
   cutHighlightRuns,
-  findMatchRanges,
   highlightedTextParts,
   type MatchRange,
 } from "./highlight.js";
@@ -112,36 +110,6 @@ export function createCanvasMeasurerFromStyle(
   return createCanvasTextMeasurer(computed);
 }
 
-/**
- * Measures a candidate visible string. `cut`, when the candidate holds the
- * marker, is the cut that makes it: highlighted text is drawn from it.
- */
-export type CandidateMeasurer = (text: string, cut?: TruncationCut) => number;
-
-export interface MeasurementSession {
-  measureText: CandidateMeasurer;
-  verifyText?: (text: string, cut?: TruncationCut) => number | undefined;
-  measureExact?: CandidateMeasurer;
-  /** Highlighted matches in the full text. */
-  matchCount?: number;
-  dispose: () => void;
-}
-
-export interface MeasurementSessionOptions {
-  emojiText?: boolean;
-  /** Whether the component isolates this candidate in a `bdi`; the probe does too. */
-  isolate?: (cut?: TruncationCut) => boolean;
-  lang?: string;
-  /** Precomputed matches for `originalText` and `query`, reused across frames. */
-  matchRanges?: readonly MatchRange[];
-  needsDOM?: boolean;
-  originalText?: string;
-  sharedCanvasMeasure?: (text: string) => number;
-  style?: StyleSnapshot;
-}
-
-const NOOP = () => {};
-
 const PROBE_STYLE_PROPERTIES = [
   "font",
   "fontFamily",
@@ -194,7 +162,7 @@ export function computeProbeBoxWidth(computed: CSSStyleDeclaration): number {
 
 /**
  * Creates a styled measurement span from an already-read `CSSStyleDeclaration`
- * so batched DOM verification never re-triggers `getComputedStyle`.
+ * so batched DOM measurement never re-triggers `getComputedStyle`.
  */
 export function createStyledProbe(config: Pick<DomProbeConfig, "element" | "computed" | "style" | "lang">): HTMLElement {
   const { element, computed, style: snap, lang } = config;
@@ -255,71 +223,4 @@ export function readProbeWidth(probe: HTMLElement, box: number, hasHighlights: b
   const range = probe.ownerDocument.createRange();
   range.selectNodeContents(probe);
   return Math.max(contentWidth, range.getBoundingClientRect().width);
-}
-
-// One lazy DOM probe per update for CSS features Canvas cannot express.
-// Include the component's own highlight markup when such text is decorated.
-export function createMeasurementSession(
-  element: HTMLElement,
-  computed: CSSStyleDeclaration,
-  query?: string,
-  options?: MeasurementSessionOptions,
-): MeasurementSession {
-  const originalText = options?.originalText ?? element.dataset.truncateOriginal ?? "";
-  const emojiText = options?.emojiText ?? hasEmoji(originalText);
-  const needsDOM = options?.needsDOM ?? needsDomMeasurement(options?.style ?? computed);
-  // Matches in the full text, found once per session (or reused from the job cache).
-  const fullTextMatches = options?.matchRanges ?? findMatchRanges(originalText, query);
-  const hasHighlights = fullTextMatches.length > 0;
-
-  if (!needsDOM && !emojiText && !hasHighlights) {
-    return {
-      measureText: options?.sharedCanvasMeasure ?? createCanvasMeasurerFromStyle(computed, options?.style),
-      matchCount: 0,
-      dispose: NOOP,
-    };
-  }
-  let root: HTMLElement | undefined;
-  let probe: HTMLElement;
-  let config: DomProbeConfig | undefined;
-
-  const measureDOM = (value: string, cut?: TruncationCut) => {
-    if (!root || !config) {
-      const lang = options?.lang
-        ?? element.closest("[lang]")?.getAttribute("lang")
-        ?? element.ownerDocument.documentElement.lang;
-      config = {
-        box: computeProbeBoxWidth(computed),
-        element,
-        computed,
-        style: options?.style,
-        lang,
-        originalText,
-        query,
-        fullTextMatches,
-        hasHighlights,
-        isolate: options?.isolate,
-      };
-      root = createInlineMeasurementRoot(element.ownerDocument);
-      probe = createStyledProbe(config);
-      root.append(probe);
-      element.ownerDocument.body.append(root);
-    }
-    populateProbe(probe, config, value, cut);
-    return readProbeWidth(probe, config.box, hasHighlights);
-  };
-
-  return {
-    measureText: needsDOM
-      ? measureDOM
-      : (options?.sharedCanvasMeasure ?? createCanvasMeasurerFromStyle(computed, options?.style)),
-    // Canvas selects; the DOM verifies what Canvas cannot see: emoji widths,
-    // and highlight spans, which can split shaping (WebKit paints them wider).
-    verifyText: needsDOM ? undefined : measureDOM,
-    measureExact: needsDOM ? undefined : measureDOM,
-    matchCount: fullTextMatches.length,
-    dispose() {
-      root?.remove();
-    },
-  };
 }
