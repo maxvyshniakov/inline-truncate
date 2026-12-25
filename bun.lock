@@ -9,7 +9,7 @@
         "inline-measure": "^0.6.3",
       },
       "devDependencies": {
-        "@maxvyshniakov/package-kit": "https://registry.npmjs.org/@maxvyshniakov/package-kit/-/package-kit-2.2.0.tgz",
+        "@maxvyshniakov/package-kit": "https://registry.npmjs.org/@maxvyshniakov/package-kit/-/package-kit-2.3.0.tgz",
         "@tanstack/oracles": "0.0.7",
         "@testing-library/dom": "10.4.2",
         "@testing-library/jest-dom": "8.0.0",
@@ -48,7 +48,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@maxvyshniakov/package-kit": ["@maxvyshniakov/package-kit@https://registry.npmjs.org/@maxvyshniakov/package-kit/-/package-kit-2.2.0.tgz", { "peerDependencies": { "playwright": ">=1.50.0" }, "optionalPeers": ["playwright"], "hasInstallScript": true, "bin": { "package-kit": "src/cli.mjs" } }, "sha512-O+X+sa81+04Vh9sAU1/4m9qfFgn6eJf6S6NtGhUgbgCOFJBXAzjtzVVXLh5oBfw2Pc1M7Ocxqv9337bLn/oAhw=="],
+    "@maxvyshniakov/package-kit": ["@maxvyshniakov/package-kit@https://registry.npmjs.org/@maxvyshniakov/package-kit/-/package-kit-2.3.0.tgz", { "peerDependencies": { "playwright": ">=1.50.0" }, "optionalPeers": ["playwright"], "hasInstallScript": true, "bin": { "package-kit": "src/cli.mjs" } }, "sha512-kdzzQjMYhSXRqmqdoAnadrLQjenD5gMlkJ/oMJTvJ53VJ18lpSeC8J1R0t1uqLbO0zEUqsRcXvfvuqanOCgYBA=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.163.0", "", {}, "sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w=="],
 
