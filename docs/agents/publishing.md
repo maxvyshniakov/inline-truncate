@@ -59,6 +59,8 @@
 ## Release
 - Standing permission (owner, 2026-11-24): agents release and publish a patch or minor of the package in `docs/agents/hooks.json` `release_standing` without asking, once the release gate passed on the commit and every review is resolved, with the plain commands below, each alone, from the repository root. A major or breaking change (except automated pre-1.0 `inline-measure` dependency updates via `update-dependencies.yml`), a first publication, and visibility, access or Pages changes stay the owner's command each time. The guard reads the opt-in from `main`, so it applies from the first release after this file lands there.
 - Rules: [docs/VERSIONING.md](../VERSIONING.md). Cut right before pushing to `main`: `bun run release -- <patch|minor|major>`.
+- The cut builds the package, writes its bundle sizes to the changelog and `size-baseline.json`, and is refused when a
+  bundle holds a package outside its list (`size` in `package-kit.config.mjs`). There is no byte limit.
 - Publish from GitHub Actions, after the release commit is on `origin/main`:
   `gh workflow run release-npm.yml --ref main`. Its `check` job runs `verify --release`; its `publish` job (the only
   one with `id-token: write`) publishes to npmjs.org with trusted publishing and provenance, tags `v<version>`, then

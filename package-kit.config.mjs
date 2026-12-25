@@ -7,11 +7,23 @@ import { publicEntry, pureImportsBundle, serverImport } from "./scripts/packed-c
 export const BROWSER_SCRIPT_TIMEOUT = 4;
 export const ENGINES = ["chromium", "firefox", "webkit"];
 
+// The README's promise, "not Sid-Kit or Data Grid": Inline Measure with what it installs, and cn. React is a peer.
+const BUNDLED = ["cn", "inline-measure"];
+const INSTALLED = [...BUNDLED, "linebreak", "unicode-trie", "fflate", "react", "react-dom", "scheduler"];
+
 export default {
   packedConsumer: {
     // The bundler for the pure-imports probe, at its devDependencies pin.
     dependencies: ["vite"],
+    allowedDependencies: INSTALLED,
     probes: [publicEntry, pureImportsBundle, serverImport],
+  },
+  // A size line in each release's changelog; no byte limit. Inline Measure's linebreak is installed, not bundled.
+  size: {
+    bundles: { full: { allowedPackages: BUNDLED } },
+    externals: ["react", "react-dom"],
+    jump: false,
+    audit: false,
   },
   // One slot, as scripts/verify.mjs leases for itself outside the release gate.
   release: { slots: 1 },

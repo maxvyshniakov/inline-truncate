@@ -3,7 +3,7 @@ project = "inline-truncate"
 [checks]
 slots = 1
 prepare = ["bun", "install", "--frozen-lockfile"]
-inert = ["**/*.md", "docs/**", "notes/**", "LICENSE", ".gitignore", ".gitattributes"]
+inert = ["**/*.md", "size-baseline.json", "docs/**", "notes/**", "LICENSE", ".gitignore", ".gitattributes"]
 
 [[checks.steps]]
 name = "changelog"
