@@ -1,5 +1,5 @@
 import type React from "react";
-import { flushSync } from "react-dom";
+import * as ReactDOM from "react-dom";
 import { createInlineMeasurementRoot } from "inline-measure";
 import { findMatchRanges, type MatchRange } from "./highlight.js";
 import {
@@ -999,9 +999,14 @@ function flushPrePaint() {
     scheduledRafFn = null;
     scheduledCancelFn = null;
   }
-  flushSync(() => {
+  const sync = (ReactDOM as { flushSync?: (fn: () => void) => void }).flushSync;
+  if (sync) {
+    sync(() => {
+      flushBatch(jobs);
+    });
+  } else {
     flushBatch(jobs);
-  });
+  }
 }
 
 function schedulePrePaint(job: MeasureJob) {
