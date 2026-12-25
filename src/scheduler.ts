@@ -12,7 +12,14 @@ import {
   type DomProbeConfig,
   type StyleSnapshot,
 } from "./measurement.js";
-import { indexTextGraphemes, type IndexedText } from "./graphemes.js";
+import {
+  indexTextGraphemes,
+  prefixEndOffset,
+  slicePrefix,
+  sliceSuffix,
+  suffixStartOffset,
+  type IndexedText,
+} from "./graphemes.js";
 import {
   BoundedWidthCache,
   MAX_CACHED_CODE_UNITS,
@@ -510,13 +517,23 @@ function executeJobMeasurement(
 
   const getIndexed = () => (job.indexedText ??= indexTextGraphemes(job.text));
 
-  // Immediate mount pass for Canvas-select + DOM-verify jobs (highlighted or
-  // emoji): select the cut via Canvas with zero DOM probe mutations so sibling
-  // useLayoutEffects never thrash layout, commit it unverified (overflow-hidden),
-  // and let the caller schedule a batched RAF pass for DOM verification.
-  if (deferDomVerify && !needsDOM && (job.emojiText || hasMatch)) {
+  // Immediate mount pass for jobs that need DOM measurement or verification
+  // (needsDOM styles, highlighted matches, or emoji): select an initial cut via
+  // Canvas with zero DOM probe mutations so sibling useLayoutEffects never
+  // thrash layout, commit it unverified (overflow-hidden) to avoid a flash of
+  // untruncated text, and let the caller schedule a batched RAF pass for DOM
+  // measurement/verification.
+  if (deferDomVerify && (needsDOM || job.emojiText || hasMatch)) {
     const canvasMeasure = sharedCanvasMeasure ?? createCanvasMeasurerFromStyle(computed, style);
+    const localCanvasWidths = needsDOM ? new Map<string, number>() : undefined;
     const measureText = (value: string) => {
+      if (localCanvasWidths) {
+        const localHit = localCanvasWidths.get(value);
+        if (localHit !== undefined) return localHit;
+        const measured = canvasMeasure(value);
+        localCanvasWidths.set(value, measured);
+        return measured;
+      }
       const cached = job.widths.get(value);
       if (cached !== undefined) return cached;
       if (flushWidthMap) {
@@ -534,18 +551,20 @@ function executeJobMeasurement(
       return measured;
     };
     const next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
-    const verifyMargin = FIT_MARGIN + matchRanges.length;
-    if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
-      commit(next, true);
-      return true;
-    }
-    // Close call: Canvas can measure slightly wider than highlighted DOM
-    // shaping. Hold the full text unverified for the frame pass instead of
-    // committing an unverified cut that could shrink a `max-content` box
-    // before DOM verification runs.
-    if (next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin) {
-      setTruncation(job, fullTextState(job.text));
-      return false;
+    if (!needsDOM) {
+      const verifyMargin = FIT_MARGIN + matchRanges.length;
+      if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
+        commit(next, true);
+        return true;
+      }
+      // Close call: Canvas can measure slightly wider than highlighted DOM
+      // shaping. Hold the full text unverified for the frame pass instead of
+      // committing an unverified cut that could shrink a `max-content` box
+      // before DOM verification runs.
+      if (next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin) {
+        setTruncation(job, fullTextState(job.text));
+        return false;
+      }
     }
     commit(next, false, false);
     return false;
@@ -683,6 +702,332 @@ interface PendingVerifyItem {
   fullProbe: HTMLElement | null;
   pendingFullKey: string | null;
   pendingNextKey: string | null;
+}
+
+const CACHE_MISS = Symbol("cache-miss");
+
+interface PendingDomProbe {
+  value: string;
+  cut: TruncationCut | undefined;
+  key: string;
+}
+
+interface PendingDomItem {
+  item: MeasureWorkItem;
+  side: TruncationSide;
+  highlighted: boolean;
+  fitBudget: number;
+  config: DomProbeConfig;
+  cache: BoundedWidthCache;
+  localWidths: Map<string, number>;
+  getIndexed: () => IndexedText;
+  commit: (result: TruncationResult, verified: boolean) => void;
+  missing: PendingDomProbe | null;
+  probe: HTMLElement | null;
+  useVerifiedCache: boolean;
+}
+
+function graphemeCountForOffset(indexed: IndexedText, offset: number): number {
+  if (!indexed.offsets) return offset;
+  let lo = 0;
+  let hi = indexed.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (indexed.offsets[mid]! < offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function collectSpeculativeProbes(
+  entry: PendingDomItem,
+  canvasMeasure: (value: string) => number,
+): PendingDomProbe[] {
+  const { job } = entry.item;
+  const probes: PendingDomProbe[] = [];
+  const seen = new Set<string>();
+  const add = (value: string, cut?: TruncationCut) => {
+    const key = widthCacheKey(value, cut, entry.highlighted);
+    if (seen.has(key) || entry.localWidths.has(key) || entry.cache.get(key) !== undefined) return;
+    seen.add(key);
+    probes.push({ value, cut, key });
+  };
+
+  add(job.text, undefined);
+  if (job.text.length > 2048) {
+    add(TRUNCATION_MARKER, { prefixEnd: 0, suffixStart: job.text.length });
+    return probes;
+  }
+
+  const canvasLocal = new Map<string, number>();
+  const measureCanvas = (value: string) => {
+    const hit = canvasLocal.get(value);
+    if (hit !== undefined) return hit;
+    const w = canvasMeasure(value);
+    canvasLocal.set(value, w);
+    return w;
+  };
+  const guess = truncatePrepared(
+    { text: job.text, maxWidth: entry.fitBudget, mode: entry.side, measureText: measureCanvas },
+    entry.getIndexed,
+  );
+  if (guess.cut === null) {
+    // Only pre-probe marker if Canvas was close to the box width.
+    if (measureCanvas(job.text) >= entry.fitBudget * 0.75) {
+      add(TRUNCATION_MARKER, { prefixEnd: 0, suffixStart: job.text.length });
+    }
+    return probes;
+  }
+
+  add(TRUNCATION_MARKER, { prefixEnd: 0, suffixStart: job.text.length });
+  const indexed = entry.getIndexed();
+  const maxEdge = indexed.length - 1;
+  if (maxEdge <= 0) return probes;
+
+  if (entry.side === "end" || entry.side === "start") {
+    const fromEnd = entry.side === "start";
+    const g = fromEnd
+      ? indexed.length - graphemeCountForOffset(indexed, guess.cut.suffixStart)
+      : graphemeCountForOffset(indexed, guess.cut.prefixEnd);
+    for (let d = -2; d <= 2; d++) {
+      const c = g + d;
+      if (c < 1 || c > maxEdge) continue;
+      if (fromEnd) {
+        add(TRUNCATION_MARKER + sliceSuffix(indexed, c), {
+          prefixEnd: 0,
+          suffixStart: suffixStartOffset(indexed, c),
+        });
+      } else {
+        add(slicePrefix(indexed, c) + TRUNCATION_MARKER, {
+          prefixEnd: prefixEndOffset(indexed, c),
+          suffixStart: job.text.length,
+        });
+      }
+    }
+    return probes;
+  }
+
+  // Middle mode: pre-probe prefix/suffix neighborhoods and combined candidates.
+  const p = graphemeCountForOffset(indexed, guess.cut.prefixEnd);
+  const s = indexed.length - graphemeCountForOffset(indexed, guess.cut.suffixStart);
+  for (let d = -1; d <= 1; d++) {
+    const pc = p + d;
+    if (pc >= 1 && pc <= maxEdge) add(slicePrefix(indexed, pc), undefined);
+    const sc = s + d;
+    if (sc >= 1 && sc <= maxEdge) add(sliceSuffix(indexed, sc), undefined);
+  }
+  const pairs: Array<[number, number]> = [
+    [p, s],
+    [p + 1, s],
+    [p, s + 1],
+    [p - 1, s],
+    [p, s - 1],
+  ];
+  for (let i = 0; i < pairs.length; i++) {
+    const [pc, sc] = pairs[i]!;
+    if (pc < 0 || sc < 0 || pc + sc >= indexed.length) continue;
+    add(
+      slicePrefix(indexed, pc) + TRUNCATION_MARKER + sliceSuffix(indexed, sc),
+      { prefixEnd: prefixEndOffset(indexed, pc), suffixStart: suffixStartOffset(indexed, sc) },
+    );
+  }
+  return probes;
+}
+
+function flushDomItems(items: MeasureWorkItem[], flush: FlushContext, useVerifiedCache: boolean): void {
+  if (items.length === 0) return;
+
+  const entries: PendingDomItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const { job, width, computed, style } = item;
+    if (!job.active || width <= 0 || !computed || !style) continue;
+
+    const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
+    const hasMatch = matchRanges.length > 0;
+    const needsDOM = !useVerifiedCache;
+    if (!useVerifiedCache && (job.lastNeedsDOM !== needsDOM || job.lastHasMatch !== hasMatch)) {
+      job.lastNeedsDOM = needsDOM;
+      job.lastHasMatch = hasMatch;
+      job.resolutionNeedChanged?.();
+    }
+
+    const side: TruncationSide = job.mode === "middle"
+      ? "middle"
+      : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
+    const highlighted = !!job.query?.trim();
+    const fitBudget = width + CSS_PX_EPSILON;
+    const config: DomProbeConfig = {
+      box: computeProbeBoxWidth(computed),
+      element: job.element,
+      computed,
+      style,
+      lang: style.lang,
+      originalText: job.text,
+      query: job.query,
+      fullTextMatches: matchRanges,
+      hasHighlights: hasMatch,
+      isolate: (cut) => needsBdiIsolation({
+        mode: job.mode,
+        startEllipsis: job.startEllipsis,
+        cut,
+        sourceLength: job.text.length,
+      }),
+    };
+    const commit = (result: TruncationResult, verified: boolean) => {
+      job.completedWidth = width;
+      setTruncation(job, {
+        source: job.text,
+        text: result.text,
+        cut: result.cut,
+        measured: true,
+        verified,
+        mode: job.mode,
+        measuredWidth: width,
+      });
+    };
+    entries.push({
+      item,
+      side,
+      highlighted,
+      fitBudget,
+      config,
+      cache: useVerifiedCache ? job.verifiedWidths : job.widths,
+      localWidths: new Map(),
+      getIndexed: () => (job.indexedText ??= indexTextGraphemes(job.text)),
+      commit,
+      missing: null,
+      probe: null,
+      useVerifiedCache,
+    });
+  }
+  if (entries.length === 0) return;
+
+  const roots = new Map<Document, HTMLElement>();
+  const getRoot = (doc: Document) => {
+    let root = roots.get(doc);
+    if (!root) {
+      root = createInlineMeasurementRoot(doc);
+      roots.set(doc, root);
+    }
+    return root;
+  };
+
+  try {
+    // Round 0: speculative Canvas-seeded multi-probe batch across all DOM items
+    // in a single write-all / read-all layout pass.
+    const round0Reads: Array<{ entry: PendingDomItem; probe: HTMLElement; spec: PendingDomProbe }> = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      const { computed, style } = entry.item;
+      let canvasMeasure: ((value: string) => number) | undefined;
+      if (flush.canvasMeasurers) {
+        const key = canvasStyleKey(style!);
+        canvasMeasure = flush.canvasMeasurers.get(key);
+        if (!canvasMeasure) {
+          canvasMeasure = createCanvasMeasurerFromStyle(computed!, style!);
+          flush.canvasMeasurers.set(key, canvasMeasure);
+        }
+      } else {
+        canvasMeasure = createCanvasMeasurerFromStyle(computed!, style!);
+      }
+      const specs = collectSpeculativeProbes(entry, canvasMeasure);
+      if (specs.length === 0) continue;
+      const root = getRoot(entry.item.job.element.ownerDocument);
+      for (let j = 0; j < specs.length; j++) {
+        const spec = specs[j]!;
+        const probe = createStyledProbe(entry.config);
+        populateProbe(probe, entry.config, spec.value, spec.cut);
+        root.append(probe);
+        if (j === 0) entry.probe = probe;
+        round0Reads.push({ entry, probe, spec });
+      }
+    }
+
+    if (round0Reads.length > 0) {
+      for (const [doc, root] of roots) {
+        if (!root.isConnected) doc.body.append(root);
+      }
+      for (let i = 0; i < round0Reads.length; i++) {
+        const { entry, probe, spec } = round0Reads[i]!;
+        const measured = readProbeWidth(probe, entry.config.box, entry.config.hasHighlights);
+        entry.localWidths.set(spec.key, measured);
+        entry.cache.set(spec.key, measured, spec.value.length);
+      }
+    }
+
+    // Subsequent lockstep rounds: run truncatePrepared against cached widths;
+    // any stragglers that miss share one layout per round until all finish.
+    let active = entries;
+    while (active.length > 0) {
+      const nextActive: PendingDomItem[] = [];
+      for (let i = 0; i < active.length; i++) {
+        const entry = active[i]!;
+        entry.missing = null;
+        const measureCached = (value: string, cut?: TruncationCut) => {
+          const key = widthCacheKey(value, cut, entry.highlighted);
+          const local = entry.localWidths.get(key);
+          if (local !== undefined) return local;
+          const cached = entry.cache.get(key);
+          if (cached !== undefined) {
+            entry.localWidths.set(key, cached);
+            return cached;
+          }
+          entry.missing = { value, cut, key };
+          throw CACHE_MISS;
+        };
+        try {
+          const result = truncatePrepared(
+            { text: entry.item.job.text, maxWidth: entry.fitBudget, mode: entry.side, measureText: measureCached },
+            entry.getIndexed,
+          );
+          if (entry.useVerifiedCache) {
+            const finalKey = widthCacheKey(result.text, result.cut ?? undefined, entry.highlighted);
+            const finalActual = entry.localWidths.get(finalKey) ?? entry.cache.get(finalKey);
+            if (finalActual === undefined) {
+              entry.missing = { value: result.text, cut: result.cut ?? undefined, key: finalKey };
+              nextActive.push(entry);
+              continue;
+            }
+            entry.commit(result, finalActual <= entry.fitBudget);
+          } else {
+            entry.commit(result, true);
+          }
+        } catch (error) {
+          if (error !== CACHE_MISS) throw error;
+          nextActive.push(entry);
+        }
+      }
+
+      if (nextActive.length === 0) break;
+
+      // Write phase: populate one probe per straggler before any read.
+      for (let i = 0; i < nextActive.length; i++) {
+        const entry = nextActive[i]!;
+        const missing = entry.missing!;
+        const root = getRoot(entry.item.job.element.ownerDocument);
+        if (!entry.probe) {
+          entry.probe = createStyledProbe(entry.config);
+          root.append(entry.probe);
+        }
+        populateProbe(entry.probe, entry.config, missing.value, missing.cut);
+      }
+      for (const [doc, root] of roots) {
+        if (!root.isConnected) doc.body.append(root);
+      }
+      // Read phase: one single layout across all remaining stragglers.
+      for (let i = 0; i < nextActive.length; i++) {
+        const entry = nextActive[i]!;
+        const missing = entry.missing!;
+        const measured = readProbeWidth(entry.probe!, entry.config.box, entry.config.hasHighlights);
+        entry.localWidths.set(missing.key, measured);
+        entry.cache.set(missing.key, measured, missing.value.length);
+      }
+      active = nextActive;
+    }
+  } finally {
+    for (const root of roots.values()) root.remove();
+  }
 }
 
 function flushJobs() {
@@ -962,14 +1307,14 @@ function flushJobs() {
       for (const root of roots.values()) root.remove();
     }
 
-    for (let i = 0; i < exactFallback.length; i++) {
-      executeJobMeasurement(exactFallback[i]!, flush);
+    if (exactFallback.length > 0) {
+      flushDomItems(exactFallback, flush, true);
     }
   }
 
-  // Phase 2c: DOM-primary items (handled in IT-2)
-  for (let i = 0; i < domItems.length; i++) {
-    executeJobMeasurement(domItems[i]!, flush);
+  // Phase 2c: DOM-primary items batched across all pending components.
+  if (domItems.length > 0) {
+    flushDomItems(domItems, flush, false);
   }
 }
 
