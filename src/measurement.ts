@@ -1,7 +1,6 @@
 import {
   createCanvasTextMeasurer,
   createInlineMeasurementRoot,
-  createInlineTextMeasurementNode,
   parseCssPixelValue,
 } from "inline-measure";
 import { NON_ASCII } from "./graphemes.js";
@@ -143,6 +142,121 @@ export interface MeasurementSessionOptions {
 
 const NOOP = () => {};
 
+const PROBE_STYLE_PROPERTIES = [
+  "font",
+  "fontFamily",
+  "fontFeatureSettings",
+  "fontKerning",
+  "fontOpticalSizing",
+  "fontSize",
+  "fontStretch",
+  "fontStyle",
+  "fontVariant",
+  "fontVariantCaps",
+  "fontVariantNumeric",
+  "fontVariationSettings",
+  "fontWeight",
+  "lineHeight",
+  "letterSpacing",
+  "wordSpacing",
+  "textTransform",
+  "paddingLeft",
+  "paddingRight",
+  "borderLeftWidth",
+  "borderRightWidth",
+  "borderLeftStyle",
+  "borderRightStyle",
+  "borderLeftColor",
+  "borderRightColor",
+  "columnGap",
+  "gap",
+] as const satisfies ReadonlyArray<keyof CSSStyleDeclaration>;
+
+export interface DomProbeConfig {
+  box: number;
+  element: HTMLElement;
+  computed: CSSStyleDeclaration;
+  style?: StyleSnapshot;
+  lang: string;
+  originalText: string;
+  query?: string;
+  fullTextMatches: readonly MatchRange[];
+  hasHighlights: boolean;
+  isolate?: (cut?: TruncationCut) => boolean;
+}
+
+export function computeProbeBoxWidth(computed: CSSStyleDeclaration): number {
+  return parseCssPixelValue(computed.paddingLeft)
+    + parseCssPixelValue(computed.paddingRight)
+    + parseCssPixelValue(computed.borderLeftWidth)
+    + parseCssPixelValue(computed.borderRightWidth);
+}
+
+/**
+ * Creates a styled measurement span from an already-read `CSSStyleDeclaration`
+ * so batched DOM verification never re-triggers `getComputedStyle`.
+ */
+export function createStyledProbe(config: Pick<DomProbeConfig, "element" | "computed" | "style" | "lang">): HTMLElement {
+  const { element, computed, style: snap, lang } = config;
+  const probe = element.ownerDocument.createElement("span");
+  const target = probe.style;
+  target.width = "max-content";
+  target.minWidth = "0";
+  target.maxWidth = "none";
+  target.display = "inline-block";
+  target.boxSizing = "border-box";
+  target.whiteSpace = "pre";
+  for (let i = 0; i < PROBE_STYLE_PROPERTIES.length; i += 1) {
+    const prop = PROBE_STYLE_PROPERTIES[i]!;
+    target[prop as never] = computed[prop] as never;
+  }
+  if (snap) {
+    target.wordSpacing = snap.wordSpacing;
+    target.fontOpticalSizing = snap.fontOpticalSizing;
+    target.direction = snap.direction;
+  } else {
+    target.wordSpacing = computed.wordSpacing;
+    target.fontOpticalSizing = computed.fontOpticalSizing;
+    target.direction = computed.direction;
+  }
+  probe.lang = lang;
+  return probe;
+}
+
+/** Populates `probe` with the exact DOM nodes the component renders for `(value, cut)`. */
+export function populateProbe(
+  probe: HTMLElement,
+  config: Pick<DomProbeConfig, "element" | "originalText" | "query" | "fullTextMatches" | "hasHighlights" | "isolate">,
+  value: string,
+  cut?: TruncationCut,
+): void {
+  const doc = config.element.ownerDocument;
+  let target: HTMLElement = probe;
+  if (config.isolate?.(cut)) {
+    target = doc.createElement("bdi");
+    probe.replaceChildren(target);
+  }
+  if (!config.hasHighlights) {
+    target.textContent = value;
+  } else {
+    const parts = cut
+      ? cutHighlightRuns(config.originalText, config.query, cut, config.fullTextMatches)
+      : highlightedTextParts(value, config.query, value === config.originalText ? config.fullTextMatches : undefined);
+    target.replaceChildren(...createHighlightNodes(doc, parts));
+  }
+}
+
+/** Reads the measured content width of a populated, attached `probe`. */
+export function readProbeWidth(probe: HTMLElement, box: number, hasHighlights: boolean): number {
+  const contentWidth = Math.max(0, probe.getBoundingClientRect().width - box);
+  if (!hasHighlights) return contentWidth;
+  // Inline positioned spans can extend the text range beyond the intrinsic
+  // advance width of its containing box. Match the painted range oracle.
+  const range = probe.ownerDocument.createRange();
+  range.selectNodeContents(probe);
+  return Math.max(contentWidth, range.getBoundingClientRect().width);
+}
+
 // One lazy DOM probe per update for CSS features Canvas cannot express.
 // Include the component's own highlight markup when such text is decorated.
 export function createMeasurementSession(
@@ -167,51 +281,32 @@ export function createMeasurementSession(
   }
   let root: HTMLElement | undefined;
   let probe: HTMLElement;
-  let box = 0;
+  let config: DomProbeConfig | undefined;
 
   const measureDOM = (value: string, cut?: TruncationCut) => {
-    if (!root) {
-      // Compute box width lazily from the already-read computed style instead
-      // of calling getHorizontalBoxWidth(element), which reads getComputedStyle again.
-      box = parseCssPixelValue(computed.paddingLeft)
-        + parseCssPixelValue(computed.paddingRight)
-        + parseCssPixelValue(computed.borderLeftWidth)
-        + parseCssPixelValue(computed.borderRightWidth);
-      root = createInlineMeasurementRoot(element.ownerDocument);
-      probe = createInlineTextMeasurementNode({ sourceElement: element, text: value });
-      probe.style.wordSpacing = options?.style ? options.style.wordSpacing : computed.wordSpacing;
-      // Keep this explicit while supporting Inline Measure 0.3.0, whose
-      // detached text-node helper does not yet copy optical sizing.
-      probe.style.fontOpticalSizing = options?.style ? options.style.fontOpticalSizing : computed.fontOpticalSizing;
-      probe.style.direction = options?.style ? options.style.direction : computed.direction;
-      probe.lang = options?.lang
+    if (!root || !config) {
+      const lang = options?.lang
         ?? element.closest("[lang]")?.getAttribute("lang")
         ?? element.ownerDocument.documentElement.lang;
+      config = {
+        box: computeProbeBoxWidth(computed),
+        element,
+        computed,
+        style: options?.style,
+        lang,
+        originalText,
+        query,
+        fullTextMatches,
+        hasHighlights,
+        isolate: options?.isolate,
+      };
+      root = createInlineMeasurementRoot(element.ownerDocument);
+      probe = createStyledProbe(config);
       root.append(probe);
       element.ownerDocument.body.append(root);
     }
-    // The node the text goes in: the probe, or a bdi in it as the component renders.
-    let target: HTMLElement = probe;
-    if (options?.isolate?.(cut)) {
-      target = element.ownerDocument.createElement("bdi");
-      probe.replaceChildren(target);
-    }
-    if (!hasHighlights) {
-      target.textContent = value;
-    } else {
-      // The runs the component renders: a cut's are drawn from the full text.
-      const parts = cut
-        ? cutHighlightRuns(originalText, query, cut, fullTextMatches)
-        : highlightedTextParts(value, query, value === originalText ? fullTextMatches : undefined);
-      target.replaceChildren(...createHighlightNodes(element.ownerDocument, parts));
-    }
-    const contentWidth = Math.max(0, probe.getBoundingClientRect().width - box);
-    if (!hasHighlights) return contentWidth;
-    // Inline positioned spans can extend the text range beyond the intrinsic
-    // advance width of its containing box. Match the painted range oracle.
-    const range = element.ownerDocument.createRange();
-    range.selectNodeContents(probe);
-    return Math.max(contentWidth, range.getBoundingClientRect().width);
+    populateProbe(probe, config, value, cut);
+    return readProbeWidth(probe, config.box, hasHighlights);
   };
 
   return {
