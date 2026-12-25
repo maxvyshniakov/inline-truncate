@@ -60,6 +60,8 @@
 
 ## Pins
 - `@tanstack/oracles` and `fast-check` exact: another version can draw other histories from the same seed.
+  `fast-check` stays on 4.x until `@tanstack/oracles` accepts 5: 0.0.11 has the peer range `^4.0.0` and imports exports that 5
+  removed, so every suite fails to load.
 - `@maxvyshniakov/package-kit` exact (from npmjs.org): each commit's gate is the kit its lockfile records. Raise it
   with each package-kit release, then run `lanefather hooks sync` (for `pre-push` and `reference-transaction`),
   `bunx package-kit hooks sync` (for package-kit managed hooks), and update the `@v<version>` workflow references in
