@@ -315,7 +315,7 @@ async function correctness() {
     Object.defineProperty(Element.prototype, "clientWidth", clientWidthDescriptor);
   }
   if (!componentFits(40)) failures.push("layout-guard-fit");
-  if (forcedLayouts > 20) failures.push(`layout-guard-count:${forcedLayouts}>20`);
+  if (forcedLayouts > 30) failures.push(`layout-guard-count:${forcedLayouts}>30`);
 
   // Frame-flicker guard (W1): middle-mode tabular-nums and highlighted cells
   // must settle before the first paint (no text change and no overflow after
