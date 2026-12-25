@@ -380,6 +380,33 @@ async function correctness() {
     if (snap.length !== 1 || snap[0]!.overflow) failures.push(`flicker-update-overflow-rev${rev}`);
   }
 
+  // Synchronous-read guard: right after flushSync, on mount and on update, the
+  // cells already show the cut of the current text that they settle on.
+  flushSync(() => root.render(null));
+  await settle();
+  for (const rev of [1, 2]) {
+    flushSync(() => root.render(
+      <>
+        {Array.from({ length: 30 }, (_, i) => (
+          <TextTruncate
+            key={`sync-${i}`}
+            mode="middle"
+            className={i % 3 === 0 ? "tabular-nums" : undefined}
+            query={i % 3 === 1 ? "oak" : undefined}
+            text={`${rev}${i}${i % 3 === 2 ? " 🧑🏽‍🎨" : ""}-oak-collection-spring-lookbook-2026-final.pdf`}
+          />
+        ))}
+      </>,
+    ));
+    const step = rev === 1 ? "mount" : "update";
+    const now = snapshotVisible();
+    if (now.some((c) => c.overflow)) failures.push(`sync-${step}-overflow`);
+    if (now.some((c, i) => !c.text.includes("...") || !c.text.startsWith(`${rev}${i}`))) failures.push(`sync-${step}-text`);
+    await settle();
+    const changed = snapshotVisible().filter((c, i) => c.text !== now[i]!.text).length;
+    if (changed > 0) failures.push(`sync-${step}-changed:${changed}`);
+  }
+
   return {pass: !failures.length, failures};
 }
 const benchmarkFont = new FontFace("TruncateHarnessInter",'url("/scripts/perf/fonts/InterVariable.woff2")');

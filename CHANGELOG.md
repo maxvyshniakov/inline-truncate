@@ -8,8 +8,10 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 - Batch DOM verification and DOM-primary truncation measurements across all pending `<TextTruncate>` components behind
   a single shared measurement root per document, copying probe styles from the already-read computed style and running
-  lockstep write-all / read-all rounds. Batch `mode="middle"` DOM-measured and DOM-verified mounts/updates in a
-  pre-paint microtask so sibling cells share one layout pass without flickering after first paint.
+  lockstep write-all / read-all rounds. `mode="middle"` DOM-measured and DOM-verified mounts/updates settle together
+  inside the React update that caused them, so sibling cells share one layout pass, nothing changes after first paint,
+  and code that reads the DOM right after `flushSync` sees the final cut. Highlighted and emoji text used to show a
+  Canvas cut first and correct it one frame later.
 
 ## 0.7.1 - 2026-12-20
 

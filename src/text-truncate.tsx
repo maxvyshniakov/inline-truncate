@@ -13,6 +13,7 @@ import {
   cancelJob,
   estimateContentWidth,
   fitsRenderedWidth,
+  flushPrePaint,
   fullTextState,
   invalidateMeasurements,
   measureJobImmediate,
@@ -236,6 +237,7 @@ export const TextTruncate = React.memo(function TextTruncate({
 
   // Track the content width of the string now in the DOM, and lift any
   // temporary shrink/font clip only once the element is at least that wide.
+  // The scheduler re-renders one waiting component to run its batch from here.
   React.useLayoutEffect(() => {
     const entry = jobRef.current;
     if (!entry) return;
@@ -245,6 +247,7 @@ export const TextTruncate = React.memo(function TextTruncate({
       job.element.style.overflow = "";
       job.clipOverride = false;
     }
+    flushPrePaint(job);
   }, [truncation]);
 
   // Prop synchronization effect: updates job inputs and schedules a batched

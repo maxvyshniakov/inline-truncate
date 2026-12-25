@@ -146,9 +146,9 @@ describe("the device pixel ratio", () => {
       </>,
     );
     // On mount, each item scans once in HighlightedMatchText (50), once in
-    // immediate Canvas measurement (50, cached on job.matchRanges), and once
-    // in the immediate CutHighlightedText commit (50).
-    expect(textLowercased).toBe(COUNT * 3);
+    // measurement (50, cached on job.matchRanges), and once in the verified
+    // CutHighlightedText commit (50). One item renders once more to run the batch.
+    expect(textLowercased).toBe(COUNT * 3 + 1);
     // All 50 matching instances share a single matchMedia query and a single listener.
     expect(dpr.match).toHaveBeenCalledTimes(1);
     expect(dpr.live()).toHaveLength(1);
@@ -157,9 +157,8 @@ describe("the device pixel ratio", () => {
 
     textLowercased = 0;
     flush();
-    // Batched DOM verification reuses cached matchRanges (0 measurement scans)
-    // and only CutHighlightedText re-renders when verified flips true (50).
-    expect(textLowercased).toBe(COUNT);
+    // The mount left nothing for a frame to verify.
+    expect(textLowercased).toBe(0);
 
     const visibleLengths = () =>
       [...container.querySelectorAll("[data-truncate-visible]")].map((node) => node.textContent?.length ?? 0);
@@ -401,7 +400,7 @@ describe("first-paint truncation on mount in middle mode", () => {
     expect(layout.requestAnimationFrame).not.toHaveBeenCalled();
   });
 
-  it("commits a Canvas-selected middle cut before RAF for highlighted text, then verifies in DOM on RAF", () => {
+  it("verifies a highlighted middle cut in the DOM before RAF", () => {
     const layout = stubMeasuredLayout(100, { queuedFrames: true, stubRect: true, stubFonts: false });
     const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
     reads.mockClear();
@@ -409,20 +408,15 @@ describe("first-paint truncation on mount in middle mode", () => {
     const { container } = render(<TextTruncate mode="middle" text={fileName} query="design" />);
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
 
-    // Already middle-truncated with highlighted marker before RAF, clipping flush
-    // until batched DOM verification runs (zero DOM probe reads during mount).
-    expect(root.dataset.truncateState).toBe("truncated");
+    expect(reads).toHaveBeenCalled();
     expect(root.querySelector("[data-truncate-visible]")?.textContent).toBe("Qua....pdf");
     expect(highlights(container)).toEqual(["{...}"]);
-    expect(root.className).toContain("overflow-hidden");
-    expect(root.className).not.toContain("overflow-visible");
-    expect(reads).not.toHaveBeenCalled();
-    expect(layout.requestAnimationFrame).toHaveBeenCalledTimes(1);
-
-    // Batched RAF runs DOM verification and enables paint-clip.
-    layout.flush();
-    expect(reads).toHaveBeenCalled();
     expect(root.className).toContain("overflow-visible");
+
+    // No frame is left to change what the mount showed.
+    reads.mockClear();
+    layout.flush();
+    expect(reads).not.toHaveBeenCalled();
   });
 
   it("batches 30 freshly mounted middle-mode instances before RAF with shared Canvas caching", async () => {
@@ -630,7 +624,7 @@ describe("subpixel fit boundaries", () => {
     expect(root.className).toContain("overflow-visible");
   });
 
-  it("holds full text unverified on middle-mode immediate mount close-call until frame DOM verification", () => {
+  it("keeps the full text on a middle-mode close call that fits in the DOM, without ever committing the Canvas cut", () => {
     const layout = stubMeasuredLayout(177, { queuedFrames: true, stubFonts: false });
     const full = "Lomboc boat bookcase";
     const nativeGetComputedStyle = window.getComputedStyle.bind(window);
@@ -654,19 +648,24 @@ describe("subpixel fit boundaries", () => {
       return { width: this.textContent === full ? 177.265625 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
     });
 
-    const { container } = render(<TextTruncate mode="middle" text={full} query="as" />);
+    // A Canvas cut committed here, even for one render, would shrink a
+    // max-content box before the DOM verification reads it.
+    const commits: Array<string | undefined> = [];
+    const { container } = render(
+      <React.Profiler
+        id="commits"
+        onRender={() => commits.push(document.querySelector<HTMLElement>("[data-truncate]")?.dataset.truncateState)}
+      >
+        <TextTruncate mode="middle" text={full} query="as" />
+      </React.Profiler>,
+    );
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
 
-    // Immediate mount pass must NOT commit an unverified Canvas cut inside the
-    // close-call band (which would shrink a max-content box before RAF runs).
+    expect(commits).toEqual([undefined, undefined, undefined]);
     expect(root.dataset.truncateState).toBeUndefined();
     expect(root.textContent).toBe(full);
-    expect(root.className).toContain("overflow-hidden");
-    expect(layout.requestAnimationFrame).toHaveBeenCalledTimes(1);
-
-    // Frame pass verifies uncut text in the DOM and commits it verified.
+    expect(root.className).toContain("overflow-visible");
     layout.flush();
-    expect(root.dataset.truncateState).toBeUndefined();
     expect(root.textContent).toBe(full);
     expect(root.className).toContain("overflow-visible");
   });

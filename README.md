@@ -76,14 +76,14 @@ A DOM-verified highlighted root clips paint, not layout: `clip-path: inset(0 -1p
 text's first and last character and next to the marker. The root's box, what Inline
 Measure reports for it, its scroll sizes and how a `className` merges are as with
 `overflow: hidden`; the measured string fits the box, so nothing scrolls. An ancestor
-that clips flush with the root (`overflow: hidden` or `auto` with no inline padding)
-still clips that pixel: leave the cell at least 1px of inline room. Plain Canvas-only
-measured roots, unverified `middle`-mode cuts before DOM verification, a marker alone in a box
-narrower than it, and a root between a shrinking resize and its next measurement frame
-clip flush with `overflow: hidden`. Freshly mounted `middle`-mode instances (and updates to
-their `text`, `query`, or `ellipsis`) measure synchronously in `useLayoutEffect` before first
-paint when their container already has a positive width; highlighted and emoji cuts commit their
-Canvas selection immediately (clipping flush) and verify in the DOM on the next animation frame.
+that clips flush with the root (`overflow: hidden` or `auto` with no inline padding) still
+clips that pixel: leave the cell at least 1px of inline room. Plain Canvas-only measured
+roots, a marker alone in a box narrower than it, and a root between a shrinking resize and
+its next measurement frame clip flush with `overflow: hidden`. Freshly mounted `middle`-mode
+instances (and updates to their `text`, `query`, or `ellipsis`) measure synchronously in
+layout effects before first paint when their container already has a positive width,
+highlighted, emoji and DOM-measured text included: code that reads the DOM right after
+`flushSync` sees the final cut.
 
 Highlight colors use `--text-truncate-highlight-background` and
 `--text-truncate-highlight-foreground`, with amber and current-text defaults.

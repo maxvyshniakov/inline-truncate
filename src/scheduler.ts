@@ -1,5 +1,4 @@
 import type React from "react";
-import * as ReactDOM from "react-dom";
 import { createInlineMeasurementRoot } from "inline-measure";
 import { findMatchRanges, type MatchRange } from "./highlight.js";
 import {
@@ -359,7 +358,8 @@ function canvasStyleKey(style: StyleSnapshot): string {
 
 const pendingJobs = new Set<MeasureJob>();
 const prePaintJobs = new Set<MeasureJob>();
-let prePaintScheduled = false;
+/** The waiting job whose own re-render runs the pre-paint batch. */
+let prePaintLeader: MeasureJob | null = null;
 let batchScheduled = false;
 let batchRafId = 0;
 let scheduledRafFn: typeof window.requestAnimationFrame | null = null;
@@ -984,37 +984,48 @@ function flushBatch(batch: MeasureJob[]): void {
   if (hasError) throw firstError;
 }
 
-function flushPrePaint() {
-  prePaintScheduled = false;
-  if (prePaintJobs.size === 0) return;
+function leadPrePaint(job: MeasureJob) {
+  prePaintLeader = job;
+  // A new object re-renders the component although nothing it shows changed.
+  job.setTruncation((previous) => ({ ...previous }));
+}
+
+/**
+ * Adds a job to the batch that settles before the current update returns. The
+ * first waiting job re-renders itself; React runs that render right after the
+ * commit whose layout effects queue the jobs, inside the caller's `flushSync`
+ * if there is one, so its layout effect sees every sibling queued.
+ */
+function schedulePrePaint(job: MeasureJob) {
+  prePaintJobs.add(job);
+  if (!prePaintLeader) leadPrePaint(job);
+}
+
+/** Runs the pre-paint batch when `job` leads it. Called from its layout effect. */
+export function flushPrePaint(job: MeasureJob) {
+  if (prePaintLeader !== job) return;
+  prePaintLeader = null;
   const jobs = Array.from(prePaintJobs);
   prePaintJobs.clear();
-  for (let i = 0; i < jobs.length; i++) {
-    pendingJobs.delete(jobs[i]!);
-  }
-  if (pendingJobs.size === 0 && batchScheduled) {
-    batchScheduled = false;
-    scheduledCancelFn?.call(window, batchRafId);
-    batchRafId = 0;
-    scheduledRafFn = null;
-    scheduledCancelFn = null;
-  }
-  const sync = (ReactDOM as { flushSync?: (fn: () => void) => void }).flushSync;
-  if (sync) {
-    sync(() => {
-      flushBatch(jobs);
-    });
-  } else {
+  for (let i = 0; i < jobs.length; i++) pendingJobs.delete(jobs[i]!);
+  cancelIdleFrame();
+  try {
     flushBatch(jobs);
+  } catch (err) {
+    // Another cell's failure must not unmount the leader's tree.
+    queueMicrotask(() => {
+      throw err;
+    });
   }
 }
 
-function schedulePrePaint(job: MeasureJob) {
-  prePaintJobs.add(job);
-  if (!prePaintScheduled) {
-    prePaintScheduled = true;
-    queueMicrotask(flushPrePaint);
-  }
+function cancelIdleFrame() {
+  if (pendingJobs.size > 0 || !batchScheduled) return;
+  batchScheduled = false;
+  scheduledCancelFn?.call(window, batchRafId);
+  batchRafId = 0;
+  scheduledRafFn = null;
+  scheduledCancelFn = null;
 }
 
 function flushJobs() {
@@ -1026,18 +1037,14 @@ function flushJobs() {
 
   const batch = Array.from(pendingJobs);
   pendingJobs.clear();
-  for (let i = 0; i < batch.length; i++) {
-    prePaintJobs.delete(batch[i]!);
-  }
   flushBatch(batch);
 }
 
 /**
  * Measures a newly mounted or updated `mode="middle"` job inside
  * `useLayoutEffect` so truncation commits before first paint. Plain Canvas
- * jobs settle synchronously; DOM-measured and DOM-verified jobs batch in a
- * pre-paint microtask (and also register for RAF as a fallback when frames
- * are flushed synchronously before microtasks run).
+ * jobs settle here; DOM-measured and DOM-verified jobs return false and settle
+ * together in the pre-paint batch (see `schedulePrePaint`).
  */
 export function measureJobImmediate(job: MeasureJob): boolean {
   if (!job.active) return true;
@@ -1058,7 +1065,9 @@ export function measureJobImmediate(job: MeasureJob): boolean {
     job.resolutionNeedChanged?.();
   }
 
-  if (needsDOM) {
+  // The batch settles before anyone sees this commit, so a provisional Canvas
+  // cut here would only cost a render and dirty the layout the batch reads.
+  if (needsDOM || job.emojiText || hasMatch) {
     schedulePrePaint(job);
     return false;
   }
@@ -1071,28 +1080,9 @@ export function measureJobImmediate(job: MeasureJob): boolean {
   const getIndexed = () => (job.indexedText ??= indexTextGraphemes(job.text));
   const fitBudget = width + CSS_PX_EPSILON;
 
-  if (!job.emojiText && !hasMatch) {
-    const next = truncatePrepared({ text: job.text, maxWidth: fitBudget, mode: side, measureText }, getIndexed);
-    commitJobResult(job, width, next, false);
-    return true;
-  }
-
-  const next = truncatePrepared({ text: job.text, maxWidth: width, mode: side, measureText }, getIndexed);
-  const verifyMargin = FIT_MARGIN + matchRanges.length;
-  if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
-    commitJobResult(job, width, next, true);
-    return true;
-  }
-  // Close call: Canvas can measure slightly wider than highlighted DOM
-  // shaping. Hold the full text unverified until DOM verification runs so a
-  // `max-content` box does not shrink prematurely.
-  if (next.cut !== null && !job.emojiText && measureText(job.text) <= width + verifyMargin) {
-    setTruncation(job, fullTextState(job.text));
-  } else {
-    commitJobResult(job, width, next, false, false);
-  }
-  schedulePrePaint(job);
-  return false;
+  const next = truncatePrepared({ text: job.text, maxWidth: fitBudget, mode: side, measureText }, getIndexed);
+  commitJobResult(job, width, next, false);
+  return true;
 }
 
 export function scheduleJob(job: MeasureJob, forceReschedule = false) {
@@ -1116,11 +1106,10 @@ export function scheduleJob(job: MeasureJob, forceReschedule = false) {
 export function cancelJob(job: MeasureJob) {
   pendingJobs.delete(job);
   prePaintJobs.delete(job);
-  if (pendingJobs.size === 0 && batchScheduled) {
-    batchScheduled = false;
-    scheduledCancelFn?.call(window, batchRafId);
-    batchRafId = 0;
-    scheduledRafFn = null;
-    scheduledCancelFn = null;
+  cancelIdleFrame();
+  if (prePaintLeader === job) {
+    prePaintLeader = null;
+    const [next] = prePaintJobs;
+    if (next) leadPrePaint(next);
   }
 }
