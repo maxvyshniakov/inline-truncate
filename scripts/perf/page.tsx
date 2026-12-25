@@ -317,6 +317,69 @@ async function correctness() {
   if (!componentFits(40)) failures.push("layout-guard-fit");
   if (forcedLayouts > 20) failures.push(`layout-guard-count:${forcedLayouts}>20`);
 
+  // Frame-flicker guard (W1): middle-mode tabular-nums and highlighted cells
+  // must settle before the first paint (no text change and no overflow after
+  // frame 0), including across consecutive per-frame text updates.
+  flushSync(() => root.render(null));
+  await settle();
+  fixture.style.cssText = "width:180px;font:14px/20px TruncateHarnessInter";
+  const snapshotVisible = () =>
+    [...fixture.querySelectorAll<HTMLElement>('[data-truncate-strategy="measure"]')].map((el) => {
+      const visible = el.querySelector<HTMLElement>(":scope > [data-truncate-visible]") ?? el;
+      const range = document.createRange();
+      range.selectNodeContents(visible);
+      const style = getComputedStyle(el);
+      const contentWidth = el.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+      return {
+        text: visible.textContent ?? "",
+        overflow: range.getBoundingClientRect().width > contentWidth + 0.5,
+      };
+    });
+  root.render(
+    <>
+      {Array.from({ length: 18 }, (_, i) => (
+        <TextTruncate
+          key={`flicker-tab-${i}`}
+          mode="middle"
+          className="tabular-nums"
+          text={`1,${100 + i * 7}.50 € / invoice-${202600 + i}-approved.csv`}
+        />
+      ))}
+      {Array.from({ length: 12 }, (_, i) => (
+        <TextTruncate
+          key={`flicker-hl-${i}`}
+          mode="middle"
+          query="oak"
+          text={`oak-collection-spring-lookbook-2026-item-${i}-final.pdf`}
+        />
+      ))}
+    </>,
+  );
+  await frame();
+  const frame0 = snapshotVisible();
+  if (frame0.length !== 30) failures.push(`flicker-mount-count:${frame0.length}`);
+  if (frame0.some((c) => c.overflow)) failures.push("flicker-mount-overflow-frame0");
+  for (let f = 1; f <= 3; f += 1) {
+    await frame();
+    const snap = snapshotVisible();
+    if (snap.some((c) => c.overflow)) failures.push(`flicker-mount-overflow-frame${f}`);
+    const changed = snap.filter((c, idx) => c.text !== frame0[idx]?.text).length;
+    if (changed > 0) failures.push(`flicker-mount-changed-frame${f}:${changed}`);
+  }
+  for (let rev = 1; rev <= 5; rev += 1) {
+    root.render(
+      <TextTruncate
+        key="flicker-stream"
+        mode="middle"
+        className="tabular-nums"
+        text={`${rev}9,876.54 € / quarterly-statement-revision-${rev * 111}-approved.csv`}
+      />,
+    );
+    await frame();
+    const snap = snapshotVisible();
+    if (snap.length !== 1 || snap[0]!.overflow) failures.push(`flicker-update-overflow-rev${rev}`);
+  }
+
   return {pass: !failures.length, failures};
 }
 const benchmarkFont = new FontFace("TruncateHarnessInter",'url("/scripts/perf/fonts/InterVariable.woff2")');

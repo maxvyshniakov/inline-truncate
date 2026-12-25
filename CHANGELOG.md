@@ -6,11 +6,10 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Changed
 
-- Batch DOM verification and DOM-primary truncation measurements across all pending `<TextTruncate>` components in a
-  frame behind a single shared measurement root per document, copying probe styles from the already-read computed style
-  and pre-probing Canvas-seeded candidate neighborhoods in one layout. Defer `needsDOM` styles (`tabular-nums`,
-  disabled optical sizing, font features, word spacing, `text-transform`) out of synchronous `useLayoutEffect` mounts
-  using a Canvas placeholder cut so sibling mounts no longer force per-component layouts.
+- Batch DOM verification and DOM-primary truncation measurements across all pending `<TextTruncate>` components behind
+  a single shared measurement root per document, copying probe styles from the already-read computed style and running
+  lockstep write-all / read-all rounds. Batch `mode="middle"` DOM-measured and DOM-verified mounts/updates in a
+  pre-paint microtask so sibling cells share one layout pass without flickering after first paint.
 
 ## 0.7.1 - 2026-12-20
 
