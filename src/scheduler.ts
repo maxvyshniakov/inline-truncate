@@ -566,8 +566,6 @@ interface PendingVerifyItem {
   pendingNextKey: string | null;
 }
 
-const CACHE_MISS = Symbol("cache-miss");
-
 interface PendingDomProbe {
   value: string;
   cut: TruncationCut | undefined;
@@ -664,7 +662,11 @@ function flushDomItems(
       for (let i = 0; i < active.length; i++) {
         const entry = active[i]!;
         entry.missing = null;
+        // An unknown width reads as infinite, which ends the search in a few
+        // steps; its result is dropped and the search reruns with the width.
+        // Throwing out of the search instead costs more than its layouts.
         const measureCached = (value: string, cut?: TruncationCut) => {
+          if (entry.missing) return Infinity;
           const key = widthCacheKey(value, cut, entry.highlighted);
           const local = entry.localWidths.get(key);
           if (local !== undefined) return local;
@@ -674,13 +676,18 @@ function flushDomItems(
             return cached;
           }
           entry.missing = { value, cut, key };
-          throw CACHE_MISS;
+          return Infinity;
         };
         try {
           const result = truncatePrepared(
             { text: entry.item.job.text, maxWidth: entry.fitBudget, mode: entry.side, measureText: measureCached },
             entry.getIndexed,
           );
+          // Set by measureCached, which control flow analysis does not see.
+          if (entry.missing as PendingDomProbe | null) {
+            nextActive.push(entry);
+            continue;
+          }
           if (entry.useVerifiedCache) {
             const finalKey = widthCacheKey(result.text, result.cut ?? undefined, entry.highlighted);
             const finalActual = entry.localWidths.get(finalKey) ?? entry.cache.get(finalKey);
@@ -694,11 +701,7 @@ function flushDomItems(
             commitJobResult(entry.item.job, entry.item.width, result, true);
           }
         } catch (err) {
-          if (err === CACHE_MISS) {
-            nextActive.push(entry);
-          } else {
-            recordError(err);
-          }
+          recordError(err);
         }
       }
 
