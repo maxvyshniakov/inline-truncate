@@ -43,7 +43,7 @@ test("no-op when current inline-measure version is already adopted", () => {
     "package.json": `${JSON.stringify(manifest("^0.6.0"), null, 2)}\n`,
     "CHANGELOG.md": changelog,
   };
-  const plan = planDependencyUpdate(file => files[file], registryEntry("0.6.0"), "2026-11-30");
+  const plan = planDependencyUpdate(file => files[file], registryEntry("0.6.0"));
   assert.equal(plan.update, null);
   assert.deepEqual(plan.files, {});
   assert.match(describePlan(plan), /already current/);
@@ -59,14 +59,13 @@ test("patch within caret range updates range and plans a patch release", () => {
     version: "0.6.2",
     compatible: true,
   });
-  const release = releaseUpdate(manifest("^0.6.0", "0.6.3"), changelog, update, "2026-11-30");
+  const release = releaseUpdate(manifest("^0.6.0", "0.6.3"), changelog, update);
   assert.equal(release.level, "patch");
   assert.equal(release.version, "0.6.4");
   const parsed = parseChangelog(release.changelog);
   assert.deepEqual(parsed.errors, []);
-  assert.equal(parsed.unreleased, "");
-  assert.equal(parsed.releases[0].version, "0.6.4");
-  assert.match(parsed.releases[0].body, /### Changed\n\n- Update inline-measure from \^0\.6\.0 to \^0\.6\.2\./);
+  assert.equal(parsed.releases[0].version, "0.6.3", "the release itself cuts the version");
+  assert.match(parsed.unreleased, /### Changed\n\n- Update inline-measure from \^0\.6\.0 to \^0\.6\.2\./);
 });
 
 test("minor across 0.x breaking range plans a minor release before 1.0 and refuses unattended major after 1.0", () => {
@@ -74,20 +73,18 @@ test("minor across 0.x breaking range plans a minor release before 1.0 and refus
   assert.equal(update.compatible, false);
   assert.equal(update.newRange, "^0.7.0");
 
-  const preOne = releaseUpdate(manifest("^0.6.0", "0.6.3"), changelog, update, "2026-11-30");
+  const preOne = releaseUpdate(manifest("^0.6.0", "0.6.3"), changelog, update);
   assert.equal(preOne.level, "minor");
   assert.equal(preOne.version, "0.7.0");
   const parsed = parseChangelog(preOne.changelog);
   assert.deepEqual(parsed.errors, []);
-  assert.equal(parsed.unreleased, "");
-  assert.match(parsed.releases[0].body, /### Breaking\n\n- Breaking: update inline-measure from \^0\.6\.0 to \^0\.7\.0\.\n {2}No transition period: /);
+  assert.match(parsed.unreleased, /### Breaking\n\n- Breaking: update inline-measure from \^0\.6\.0 to \^0\.7\.0\.\n {2}No transition period: /);
 
   assert.throws(
     () => releaseUpdate(
       manifest("^0.6.0", "1.2.0"),
       changelog.replace("0.6.3", "1.2.0"),
       update,
-      "2026-11-30",
     ),
     /Refusing unattended major release/,
   );
@@ -102,7 +99,7 @@ test("downgrades, prereleases, missing versions, name mismatches, and unreleased
   assert.throws(() => planUpdate(manifest("^0.6.0"), registryEntry("0.6.1", "other-pkg")), /name mismatch/);
   const update = planUpdate(manifest("^0.6.0"), registryEntry("0.6.1"));
   assert.throws(
-    () => releaseUpdate(manifest("^0.6.0"), changelog.replace("## Unreleased", "## Unreleased\n\n### Changed\n\n- Manual change."), update, "2026-11-30"),
+    () => releaseUpdate(manifest("^0.6.0"), changelog.replace("## Unreleased", "## Unreleased\n\n### Changed\n\n- Manual change."), update),
     /Expected a released/,
   );
 });
@@ -121,11 +118,11 @@ test("dry-run plans files on isolated fixtures and CLI --dry-run does not mutate
     const clBefore = read("CHANGELOG.md");
     const lockBefore = read("bun.lock");
 
-    const plan = planDependencyUpdate(read, registryEntry("0.7.0"), "2026-11-30");
+    const plan = planDependencyUpdate(read, registryEntry("0.7.0"));
     assert.equal(plan.level, "minor");
     assert.equal(plan.version, "0.7.0");
     assert.equal(JSON.parse(plan.files["package.json"]).dependencies[dependency], "^0.7.0");
-    assert.equal(JSON.parse(plan.files["package.json"]).version, "0.7.0");
+    assert.equal(JSON.parse(plan.files["package.json"]).version, "0.6.3", "the release itself moves the version");
     assert.match(describePlan(plan), /inline-measure: 0\.6\.0 → 0\.7\.0, range \^0\.6\.0 → \^0\.7\.0 \(incompatible\)/);
     assert.match(describePlan(plan), /inline-truncate 0\.6\.3 → 0\.7\.0 \(minor\)/);
 
@@ -183,6 +180,43 @@ test("CLI --dry-run prints the planned update and exits 0 when ## Unreleased has
   }
 });
 
+test("an update is cut by the repository's own release command, and its refusal fails the update", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "deps-release-"));
+  try {
+    const log = path.join(directory, "commands.log");
+    const bin = path.join(directory, "bin");
+    fs.mkdirSync(bin);
+    // Stands in for bun: logs its arguments with the manifest's range, and fails the release on request.
+    fs.writeFileSync(
+      path.join(bin, "bun"),
+      `#!${process.execPath}\nconst fs=require('node:fs');const args=process.argv.slice(2);const range=JSON.parse(fs.readFileSync('package.json','utf8')).dependencies['${dependency}'];fs.appendFileSync(${JSON.stringify(log)},args.join(' ')+' @ '+range+'\\n');process.exit(args[1]==='release'&&process.env.REFUSE?1:0);\n`,
+      { mode: 0o755 },
+    );
+    const update = extra => {
+      fs.writeFileSync(path.join(directory, "package.json"), `${JSON.stringify(manifest("^0.6.0", "0.6.3"), null, 2)}\n`);
+      fs.writeFileSync(path.join(directory, "CHANGELOG.md"), changelog);
+      fs.writeFileSync(log, "");
+      return spawnSync(process.execPath, [fileURLToPath(new URL("./update.mjs", import.meta.url))], {
+        cwd: directory,
+        env: childEnv({
+          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          DEPS_UPDATE_ROOT: directory,
+          DEPS_UPDATE_METADATA_JSON: JSON.stringify(registryEntry("0.6.1")),
+          DEPS_UPDATE_DATE: "2026-11-30",
+          ...extra,
+        }),
+        encoding: "utf8",
+      });
+    };
+    const run = update();
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(fs.readFileSync(log, "utf8"), "install --no-cache @ ^0.6.1\nrun release -- patch --date=2026-11-30 @ ^0.6.1\n");
+    assert.notEqual(update({ REFUSE: "1" }).status, 0);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("readRegistry fetches npmjs.org without a token and fails on non-OK status", async () => {
   const requests = [];
   const fetcher = async (url, init) => {
@@ -219,6 +253,7 @@ test("promotion fast-forwards main and dev, dispatches release-npm, and aborts c
     fs.writeFileSync(path.join(checkout, "package.json"), `${JSON.stringify(manifest("^0.6.0", "0.6.3"), null, 2)}\n`);
     fs.writeFileSync(path.join(checkout, "bun.lock"), "initial\n");
     fs.writeFileSync(path.join(checkout, "CHANGELOG.md"), changelog);
+    fs.writeFileSync(path.join(checkout, "size-baseline.json"), "{}\n");
     git("add", ".");
     git("commit", "-m", "Initial");
     git("push", "origin", "main");
@@ -248,6 +283,7 @@ test("promotion fast-forwards main and dev, dispatches release-npm, and aborts c
     // Fast-forwards main and dev and dispatches release-npm.yml.
     fs.writeFileSync(path.join(checkout, "package.json"), `${JSON.stringify(manifest("^0.6.1", "0.6.4"), null, 2)}\n`);
     fs.appendFileSync(path.join(checkout, "bun.lock"), "updated\n");
+    fs.writeFileSync(path.join(checkout, "size-baseline.json"), '{ "release": "0.6.4" }\n');
     const ok = promote(true);
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal(git("status", "--porcelain"), "");

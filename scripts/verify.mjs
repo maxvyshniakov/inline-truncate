@@ -47,6 +47,7 @@ const steps = browser
       },
       { name: "kit", command: ["bun", ["run", "check:kit"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
       { name: "build", command: ["bun", ["run", "build"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
+      { name: "size", command: ["bun", ["run", "check:size"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
       { name: "packed-consumer", command: ["bun", ["run", "check:consumer"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
       { name: "lint", command: ["bun", ["run", "lint"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
       { name: "test", command: ["bun", ["run", "test"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },

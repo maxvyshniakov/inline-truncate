@@ -63,6 +63,7 @@ jobs:
             package.json
             bun.lock
             CHANGELOG.md
+            size-baseline.json
   promote:
     needs: update
     if: github.ref == 'refs/heads/main' && needs.update.outputs.dev_ahead != 'true'

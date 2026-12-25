@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 export const commitMarker = "Dependency-Update: true";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
-const allowed = ["package.json", "bun.lock", "CHANGELOG.md"];
+const allowed = ["package.json", "bun.lock", "CHANGELOG.md", "size-baseline.json"];
 
 export function devAheadOfMain() {
   git("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main", "refs/heads/dev:refs/remotes/origin/dev");

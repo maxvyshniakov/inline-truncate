@@ -1,6 +1,6 @@
 // Automated upstream dependency updater for inline-measure.
-// Reads npmjs.org `latest`, plans the range/changelog/version update, and with
-// --dry-run prints the plan without mutating tracked files.
+// Reads npmjs.org `latest`, writes the new range with its changelog entry, and cuts
+// the release with package-kit like any other. --dry-run prints the plan and writes nothing.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,7 +12,7 @@ import {
   parseVersion,
   satisfiesCaret,
 } from "@maxvyshniakov/package-kit/changelog";
-import { cutRelease, today } from "@maxvyshniakov/package-kit/release";
+import { today } from "@maxvyshniakov/package-kit/release";
 export { commitMarker } from "./promote.mjs";
 
 export const dependency = "inline-measure";
@@ -64,7 +64,7 @@ function changelogEntry(update) {
       + `  No transition period: inline-truncate builds against one ${update.name} range at a time, and the release outside the old range is the one it now uses.`;
 }
 
-export function releaseUpdate(manifest, changelog, update, date, { allowUnreleased = false } = {}) {
+export function releaseUpdate(manifest, changelog, update, { allowUnreleased = false } = {}) {
   const parsed = parseChangelog(changelog);
   if (parsed.errors.length) {
     throw new Error("Expected a released, valid inline-truncate changelog");
@@ -90,21 +90,19 @@ export function releaseUpdate(manifest, changelog, update, date, { allowUnreleas
   }
   const heading = update.compatible ? "Changed" : "Breaking";
   const section = `### ${heading}\n\n${changelogEntry(update)}`;
-  const unreleased = changelog.replace("## Unreleased", `## Unreleased\n\n${section}`);
-  return { level, version, changelog: cutRelease(unreleased, { version, date }), blocked: null };
+  return { level, version, changelog: changelog.replace("## Unreleased", `## Unreleased\n\n${section}`), blocked: null };
 }
 
-// Computes every file the update changes without writing anything; bun.lock
-// follows from `bun install` once these are written.
-export function planDependencyUpdate(read, metadata, date, { allowUnreleased = false } = {}) {
+// Computes the files that adopt the update, unreleased, without writing anything;
+// `bun install` then moves bun.lock, and the release cuts the version.
+export function planDependencyUpdate(read, metadata, { allowUnreleased = false } = {}) {
   const manifest = JSON.parse(read(paths.manifest));
   const from = manifest.version;
   const update = planUpdate(manifest, metadata);
   if (!update) return { update: null, from, files: {} };
-  const release = releaseUpdate(manifest, read(paths.changelog), update, date, { allowUnreleased });
+  const release = releaseUpdate(manifest, read(paths.changelog), update, { allowUnreleased });
   const nextManifest = {
     ...manifest,
-    version: release.version,
     dependencies: {
       ...manifest.dependencies,
       [update.name]: update.newRange,
@@ -153,7 +151,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const metadata = process.env.DEPS_UPDATE_METADATA_JSON
     ? JSON.parse(process.env.DEPS_UPDATE_METADATA_JSON)
     : await readRegistry(dependency);
-  const plan = planDependencyUpdate(read, metadata, date, { allowUnreleased: dryRun });
+  const plan = planDependencyUpdate(read, metadata, { allowUnreleased: dryRun });
   const summary = describePlan(plan);
   if (dryRun) {
     console.log(`Dry run, nothing written:\n${summary}`);
@@ -161,7 +159,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (plan.update) {
       for (const [file, text] of Object.entries(plan.files)) write(file, text);
       execFileSync("bun", ["install", "--no-cache"], { cwd: root, stdio: "inherit" });
-      execFileSync("bun", ["install", "--frozen-lockfile"], { cwd: root, stdio: "inherit" });
+      // The same cut as by hand: it builds, checks the bundle sizes and moves their baseline. A refusal fails here.
+      execFileSync("bun", ["run", "release", "--", plan.level, `--date=${date}`], { cwd: root, stdio: "inherit" });
     }
     console.log(summary);
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${Boolean(plan.update)}\n`);

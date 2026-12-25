@@ -42,7 +42,7 @@
   `inline-measure`'s `package-kit notify` on release), `repository_dispatch` (`types: [dependency-published]`), and a
   daily schedule on `main`.
 - `bun run deps:update` (`scripts/deps/update.mjs`) reads `inline-measure` `latest` from npmjs.org, updates
-  `package.json`, `bun.lock` and `CHANGELOG.md`, and cuts a release commit: `patch` for in-range updates, or pre-1.0
+  `package.json`, `bun.lock` and `CHANGELOG.md`, and cuts the release as `bun run release` does, size gate included: `patch` for in-range updates, or pre-1.0
   `minor` (`### Breaking`) for out-of-range `0.x` updates. Post-1.0 incompatible (`major`) updates are refused so major
   releases remain owner-driven. `bun run deps:update -- --dry-run` prints the planned update without writing files, even
   when `## Unreleased` has entries.
@@ -50,8 +50,8 @@
   (`node scripts/deps/promote.mjs --check-branches`). When `dev` is ahead, the run stops cleanly without mutating
   branches so `origin/main` always stays an ancestor of `origin/dev`.
 - Job separation: the `update` job runs `bun install`, `deps:update`, `verify --release` and the Playwright browser
-  checks with `contents: read` and `persist-credentials: false`, then uploads only `package.json`, `bun.lock` and
-  `CHANGELOG.md`. Only the separate `promote` job (no `bun install`, no package code execution) holds `contents: write`
+  checks with `contents: read` and `persist-credentials: false`, then uploads only `package.json`, `bun.lock`,
+  `CHANGELOG.md` and `size-baseline.json`. Only the separate `promote` job (no `bun install`, no package code execution) holds `contents: write`
   and `actions: write`, runs `node scripts/deps/promote.mjs` to re-check `dev` vs `main`, commits with the
   `Dependency-Update: true` trailer, fast-forwards `main` and `dev` atomically without force-pushing, and dispatches
   `release-npm.yml` for `main`.

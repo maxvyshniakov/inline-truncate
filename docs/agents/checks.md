@@ -9,10 +9,12 @@
 
 ## Full gate
 - `bun run verify` (`scripts/verify.mjs`, leased via `scripts/run-leased.mjs 1`): changelog, `package-kit check`, build,
-  packed consumer, lint, tests, oracles and types. Declarative local/pre-push steps live in `.lanefather.toml` (`lanefather verify`).
+  bundle size, packed consumer, lint, tests, oracles and types. Declarative local/pre-push steps live in `.lanefather.toml` (`lanefather verify`).
 - The pre-push hook runs `lanefather verify`; run it by hand only to reproduce a hook failure.
 - Dependencies: the packed-consumer check lists every package an install may bring (`packedConsumer.allowedDependencies` in
   `package-kit.config.mjs`), transitive ones included. A new one is the owner's decision; never extend the list to clear a failure.
+- Bundles: `bun run check:size` (after a build) fails when a bundle holds a package outside its own, shorter list (`size`
+  there). Its bytes are a report.
 
 ## Oracles
 - `src/oracles/*.oracle.test.ts` (`@tanstack/oracles`) check generated text, widths, modes and scripts against the

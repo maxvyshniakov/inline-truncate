@@ -3,7 +3,7 @@ project = "inline-truncate"
 [checks]
 slots = 1
 prepare = ["bun", "install", "--frozen-lockfile"]
-inert = ["**/*.md", "size-baseline.json", "docs/**", "notes/**", "LICENSE", ".gitignore", ".gitattributes"]
+inert = ["**/*.md", "docs/**", "notes/**", "LICENSE", ".gitignore", ".gitattributes"]
 
 [[checks.steps]]
 name = "changelog"
@@ -23,6 +23,14 @@ timeout = 300
 name = "build"
 command = ["bun", "run", "build"]
 inputs = ["src/**", "tsconfig*.json", "package.json", "bun.lock"]
+cheap = true
+timeout = 300
+
+[[checks.steps]]
+name = "size"
+command = ["bun", "run", "check:size"]
+needs = ["build"]
+inputs = ["src/**", "tsconfig*.json", "package.json", "bun.lock", "package-kit.config.mjs", "size-baseline.json"]
 cheap = true
 timeout = 300
 

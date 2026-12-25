@@ -25,6 +25,7 @@
     "check:changelogs": "package-kit check-changelogs",
     "check:kit": "package-kit check",
     "check:consumer": "package-kit packed-consumer",
+    "check:size": "package-kit size",
     "lint": "oxlint --config .oxlintrc.json --max-warnings=0 src scripts/perf scripts/a11y scripts/highlight scripts/deps scripts/packed-consumer-probes.mjs scripts/verify.mjs scripts/run-leased.mjs package-kit.config.mjs",
     "test": "node --test scripts/perf/*.test.mjs scripts/a11y/*.test.mjs scripts/deps/*.test.mjs && vitest --config vitest.config.ts run",
     "test:oracles": "vitest --config vitest.oracles.config.ts run --passWithNoTests=false -t 'fixed seed|calibration|determinism'",
