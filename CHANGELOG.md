@@ -12,6 +12,8 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
   inside the React update that caused them, so sibling cells share one layout pass, nothing changes after first paint,
   and code that reads the DOM right after `flushSync` sees the final cut. Highlighted and emoji text used to show a
   Canvas cut first and correct it one frame later.
+  Resizing 300 middle-cut cells with `tabular-nums` takes 32 ms of work instead of 315 ms in Chromium and 43 ms instead
+  of 2.5 s in WebKit; text without these features costs the same as before.
 
 ### Fixed
 
