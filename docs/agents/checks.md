@@ -5,7 +5,7 @@
 - Types: `bun run typecheck:fast` (the build config only), `bun run typecheck` (build and tests).
 - Lint: `bun run lint`.
 - Changelog: `bun run check:changelogs`.
-- Oracles: `bun run test:oracles` after a change to `src/truncation.ts` or `src/graphemes.ts` (below).
+- Oracles: `bun run test:oracles` after a change to `src/truncation.ts`, `src/graphemes.ts` or `src/scheduler.ts` (below).
 
 ## Full gate
 - `bun run verify` (`scripts/verify.mjs`, leased via `scripts/run-leased.mjs 1`): changelog, `package-kit check`, build,
