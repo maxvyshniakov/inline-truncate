@@ -1,16 +1,16 @@
 {
   "schemaVersion": 2,
   "note": "Bundle sizes at the last release and the last size audit. Written by package-kit; only jumpNotes is edited by hand.",
-  "release": "0.7.1",
-  "releaseDate": "2026-12-20",
+  "release": "0.8.0",
+  "releaseDate": "2026-12-25",
   "externals": [
     "react",
     "react-dom"
   ],
   "consumers": {
     "full": {
-      "bytes": 56356,
-      "gzipBytes": 21429
+      "bytes": 60225,
+      "gzipBytes": 22603
     }
   },
   "jumpNotes": [],
@@ -28,18 +28,18 @@
     "cn/dist/tables.js": 12120,
     "dist/graphemes.js": 1148,
     "dist/highlight.js": 2711,
-    "dist/measurement.js": 2194,
+    "dist/measurement.js": 2409,
     "dist/observers.js": 1878,
-    "dist/scheduler.js": 8760,
-    "dist/text-truncate.js": 4597,
+    "dist/scheduler.js": 13210,
+    "dist/text-truncate.js": 4603,
     "dist/truncation.js": 3603,
-    "inline-measure/dist/index.js": 1120,
+    "inline-measure/dist/index.js": 318,
     "inline-measure/dist/internal.js": 3805
   },
   "entries": {
     ".": {
-      "bytes": 78192,
-      "gzipBytes": 19770
+      "bytes": 91028,
+      "gzipBytes": 21706
     }
   }
 }

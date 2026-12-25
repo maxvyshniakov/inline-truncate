@@ -4,6 +4,8 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-25
+
 ### Changed
 
 - Batch DOM verification and DOM-primary truncation measurements across all pending `<TextTruncate>` components behind
@@ -14,6 +16,7 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
   Canvas cut first and correct it one frame later.
   Resizing 300 middle-cut cells with `tabular-nums` takes 32 ms of work instead of 315 ms in Chromium and 43 ms instead
   of 2.5 s in WebKit; text without these features costs the same as before.
+- Bundle `full`: 60225 B, 22603 B gzip (+3869 B / +6.87% vs 0.7.1; grew: dist/scheduler.js +4450 B, dist/measurement.js +215 B, dist/text-truncate.js +6 B).
 
 ### Fixed
 
