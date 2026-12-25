@@ -65,7 +65,8 @@ const TEXTS = [
   "0123456789-tabular-oak-final.csv",
 ];
 // 338 and 339px put the first text (340px) where only the DOM can tell if it fits.
-const WIDTHS = [40, 100, 120, 160, 220, 338, 339, 400] as const;
+// 20px is narrower than the 30px marker, so even the shortest cut must report that it does not fit.
+const WIDTHS = [20, 40, 100, 120, 160, 220, 338, 339, 400] as const;
 const QUERIES = [undefined, "oak", "spring", "final", "lookbook", "missing"] as const;
 
 function applyKindStyle(el: HTMLElement, kind: CellKind) {
@@ -479,7 +480,10 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
         enters: ["highlighted"],
         build: () => ({
           glow: 14,
-          ops: [{ type: "mount", spec: { id: 0, text: TEXTS[0]!, query: "oak", mode: "middle", startEllipsis: false, width: 40, kind: "highlight" } }],
+          ops: [
+            { type: "mount", spec: { id: 0, text: TEXTS[0]!, query: "oak", mode: "middle", startEllipsis: false, width: 40, kind: "highlight" } },
+            { type: "mount", spec: { id: 1, text: TEXTS[0]!, query: "oak", mode: "middle", startEllipsis: false, width: 20, kind: "highlight" } },
+          ],
         }),
       },
       {
