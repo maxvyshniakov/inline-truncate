@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "note": "Bundle sizes at the last release and the last size audit. Written by package-kit; only jumpNotes is edited by hand.",
-  "release": "0.8.0",
-  "releaseDate": "2026-12-25",
+  "release": "0.8.1",
+  "releaseDate": "2026-12-26",
   "externals": [
     "react",
     "react-dom"
@@ -10,7 +10,7 @@
   "consumers": {
     "full": {
       "bytes": 60225,
-      "gzipBytes": 22603
+      "gzipBytes": 22602
     }
   },
   "jumpNotes": [],

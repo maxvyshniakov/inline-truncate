@@ -6,7 +6,7 @@
       "name": "inline-truncate",
       "dependencies": {
         "cn": "^0.5.2",
-        "inline-measure": "^0.6.3",
+        "inline-measure": "^0.6.4",
       },
       "devDependencies": {
         "@maxvyshniakov/package-kit": "https://registry.npmjs.org/@maxvyshniakov/package-kit/-/package-kit-2.3.0.tgz",
@@ -240,7 +240,7 @@
 
     "indent-string": ["indent-string@4.0.0", "", {}, "sha512-EdDDZu4A2OyIK7Lr/2zG+w5jmbuk1DVBnEwREQvBzspBJkCEbRa8GxU1lghYcaGJCnRWibjDXlq779X1/y5xwg=="],
 
-    "inline-measure": ["inline-measure@0.6.3", "", { "dependencies": { "linebreak": "^2.2.0" } }, "sha512-OkLp3XcrxnRz8j2avdWPtPx8qZhVx/wHGWWH0Ipt6Pbl9+VKbJCpG1RVC3elkIzdOx2daL/OMhC0jfgyVDAksg=="],
+    "inline-measure": ["inline-measure@0.6.4", "", { "dependencies": { "linebreak": "^2.2.0" } }, "sha512-mdrp7t0Ikjhy9hHqZeRSMY+Ktpgnjvck+obuPGO7UZDh/rckxgtg6SXZeLEpgKMW/NZ8sHE6V0je40GyjHd0Uw=="],
 
     "js-tokens": ["js-tokens@4.0.0", "", {}, "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ=="],
 
