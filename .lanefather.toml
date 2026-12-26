@@ -51,7 +51,7 @@ timeout = 300
 [[checks.steps]]
 name = "test"
 command = ["bun", "run", "test"]
-inputs = ["src/**", "scripts/**", "vitest.config.*", "vitest.oracles.config.*", "tsconfig*.json", "package.json", "bun.lock"]
+inputs = ["src/**", "scripts/**", ".github/workflows/**", "package-kit.config.mjs", "vitest.config.*", "vitest.oracles.config.*", "tsconfig*.json", "package.json", "bun.lock"]
 timeout = 300
 
 [[checks.steps]]
