@@ -35,7 +35,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Install Playwright browsers
         run: bunx playwright install --with-deps chromium firefox webkit
-      - name: Browser correctness and accessibility (Chromium, Firefox, WebKit)
+      - name: Browser correctness, accessibility and highlight (Chromium, Firefox, WebKit)
         env:
           TMPDIR: /tmp
         run: |
@@ -43,4 +43,5 @@ jobs:
             timeout --kill-after=10 240 bun run check:browser:engine -- --browser="$engine"
             timeout --kill-after=10 240 bun run check:a11y:engine -- --browser="$engine"
             timeout --kill-after=10 240 bun run check:a11y:pointer -- --browser="$engine"
+            timeout --kill-after=10 240 bun run check:highlight:engine -- --browser="$engine"
           done
