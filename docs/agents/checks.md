@@ -24,6 +24,9 @@
   the check a wrong answer that its law must reject: add one with each new law.
 - `bun run test:oracles:deep` adds random seeds at 25 times the runs. Run it by hand after changing the search, never in
   the gate. On a failure, keep the `Replay:` line and add the shrunk history to the suite's `constructed` histories.
+- Gaps: `slotfather run -n 1 -- bunx oracle-gaps --package . --config vitest.oracles.config.ts --source src/<file>.ts`
+  (omit `--source` for a full sweep; `0.0.11+` shares `~/.cache/oracle-gaps/store` across worktrees, reports `uncovered`,
+  and supports `oracle-gaps start` / `watch` / `stop`).
 
 ## Heavy checks
 - `bun run verify`, `bun run verify:browser`, and the pre-push hook take one slotfather slot themselves (`scripts/run-leased.mjs`
