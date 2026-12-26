@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,147 +11,30 @@ import { BROWSER_SCRIPTS, buildSteps } from "../verify.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
-function stripQuotes(value) {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-    (trimmed.startsWith('"') && trimmed.endsWith('"'))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed.replace(/\s+#.*$/, "").trim();
+function parseWorkflow(filePath) {
+  const stdout = execFileSync(
+    "bun",
+    [
+      "-e",
+      'const fs=require("node:fs"); console.log(JSON.stringify(Bun.YAML.parse(fs.readFileSync(process.argv[1], "utf8"))))',
+      filePath,
+    ],
+    { encoding: "utf8" },
+  );
+  return JSON.parse(stdout);
 }
 
-function parseWorkflowJobs(yamlText) {
-  const lines = yamlText.split(/\r?\n/);
-  const jobs = {};
-  let inJobs = false;
-  let currentJob = null;
-  let inSteps = false;
-  let currentStep = null;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^\s*(?:#.*)?$/.test(line)) continue;
-    const indent = line.match(/^ */)[0].length;
-    const trimmed = line.trim();
-
-    if (indent === 0) {
-      inJobs = trimmed === "jobs:";
-      currentJob = null;
-      inSteps = false;
-      currentStep = null;
-      continue;
-    }
-    if (!inJobs) continue;
-
-    if (indent === 2 && trimmed.endsWith(":")) {
-      const jobId = trimmed.slice(0, -1);
-      currentJob = { id: jobId, runsOn: null, uses: null, with: {}, steps: [] };
-      jobs[jobId] = currentJob;
-      inSteps = false;
-      currentStep = null;
-      continue;
-    }
-    if (!currentJob) continue;
-
-    if (indent === 4) {
-      currentStep = null;
-      if (trimmed === "steps:") {
-        inSteps = true;
-        continue;
-      }
-      inSteps = false;
-      if (trimmed.startsWith("runs-on:")) {
-        const rest = trimmed.slice("runs-on:".length).trim();
-        if (rest) {
-          currentJob.runsOn = stripQuotes(rest);
-        } else {
-          const runners = [];
-          while (i + 1 < lines.length) {
-            const next = lines[i + 1];
-            if (/^\s*(?:#.*)?$/.test(next)) {
-              i++;
-              continue;
-            }
-            if (next.match(/^ */)[0].length <= 4) break;
-            i++;
-            const item = next.trim();
-            if (item.startsWith("- ")) runners.push(stripQuotes(item.slice(2)));
-          }
-          currentJob.runsOn = runners;
-        }
-      } else if (trimmed.startsWith("uses:")) {
-        currentJob.uses = stripQuotes(trimmed.slice("uses:".length));
-      } else if (trimmed === "with:") {
-        while (i + 1 < lines.length) {
-          const next = lines[i + 1];
-          if (/^\s*(?:#.*)?$/.test(next)) {
-            i++;
-            continue;
-          }
-          if (next.match(/^ */)[0].length <= 4) break;
-          i++;
-          const [key, ...rest] = next.trim().split(":");
-          currentJob.with[key.trim()] = stripQuotes(rest.join(":"));
-        }
-      }
-      continue;
-    }
-
-    if (inSteps && indent === 6 && trimmed.startsWith("- ")) {
-      currentStep = {};
-      currentJob.steps.push(currentStep);
-      const entry = trimmed.slice(2);
-      i = applyStepProperty(lines, i, 8, currentStep, entry);
-      continue;
-    }
-
-    if (inSteps && currentStep && indent === 8) {
-      i = applyStepProperty(lines, i, 8, currentStep, trimmed);
-    }
-  }
-
-  return jobs;
-}
-
-function applyStepProperty(lines, index, propIndent, step, entry) {
-  const colon = entry.indexOf(":");
-  if (colon < 0) return index;
-  const key = entry.slice(0, colon).trim();
-  const rest = entry.slice(colon + 1).trim();
-
-  if (key === "run" && /^[|>][-+]?$/.test(rest)) {
-    const blockLines = [];
-    let i = index;
-    while (i + 1 < lines.length) {
-      const next = lines[i + 1];
-      if (next.trim() === "") {
-        blockLines.push("");
-        i++;
-        continue;
-      }
-      const nextIndent = next.match(/^ */)[0].length;
-      if (nextIndent <= propIndent) break;
-      blockLines.push(next);
-      i++;
-    }
-    const nonEmpty = blockLines.filter((line) => line.trim() !== "");
-    const minIndent = nonEmpty.reduce(
-      (min, line) => Math.min(min, line.match(/^ */)[0].length),
-      Infinity,
+function assertCompatibleShell(workflow, job, step, label) {
+  for (const [scope, shell] of [
+    ["workflow defaults.run.shell", workflow.defaults?.run?.shell],
+    ["job defaults.run.shell", job.defaults?.run?.shell],
+    ["step shell", step.shell],
+  ]) {
+    assert.ok(
+      shell === undefined || shell === "bash",
+      `${label}: unexpected ${scope} override (${JSON.stringify(shell)})`,
     );
-    step.run = blockLines
-      .map((line) => (line.length >= minIndent ? line.slice(minIndent) : ""))
-      .join("\n")
-      .trimEnd();
-    return i;
   }
-
-  if (rest) {
-    step[key] = stripQuotes(rest);
-  }
-  return index;
 }
 
 function executeBrowserRunScript(runScript, { failTarget = "" } = {}) {
@@ -269,14 +152,20 @@ test("all GitHub workflows stay on GitHub-hosted ubuntu-latest runners", () => {
   assert.ok(files.includes("update-dependencies.yml"));
 
   for (const file of files) {
-    const jobs = parseWorkflowJobs(fs.readFileSync(path.join(workflowsDir, file), "utf8"));
+    const workflow = parseWorkflow(path.join(workflowsDir, file));
+    const jobs = workflow.jobs ?? {};
+    assert.ok(Object.keys(jobs).length > 0, `${file}: expected at least one job`);
     for (const [jobId, job] of Object.entries(jobs)) {
       if (job.uses) {
-        assert.equal(job.runsOn, null, `${file}#${jobId}: reusable workflow call must not set runs-on`);
-        assert.equal(job.with["runs-on"], undefined, `${file}#${jobId}: must not override reusable workflow runner`);
-        assert.equal(job.with.runner, undefined, `${file}#${jobId}: must not override reusable workflow runner`);
+        assert.equal(job["runs-on"], undefined, `${file}#${jobId}: reusable workflow call must not set runs-on`);
+        assert.equal(job.with?.["runs-on"], undefined, `${file}#${jobId}: must not override reusable workflow runner`);
+        assert.equal(job.with?.runner, undefined, `${file}#${jobId}: must not override reusable workflow runner`);
       } else {
-        assert.equal(job.runsOn, "ubuntu-latest", `${file}#${jobId}: expected ubuntu-latest, got ${JSON.stringify(job.runsOn)}`);
+        assert.equal(
+          job["runs-on"],
+          "ubuntu-latest",
+          `${file}#${jobId}: expected ubuntu-latest, got ${JSON.stringify(job["runs-on"])}`,
+        );
       }
     }
   }
@@ -291,12 +180,12 @@ test("check.yml and update-dependencies.yml both execute every script in scripts
   );
   const expectedInstall = `bunx playwright install --with-deps ${ENGINES.join(" ")}`;
 
-  const checkJobs = parseWorkflowJobs(
-    fs.readFileSync(path.join(root, ".github/workflows/check.yml"), "utf8"),
-  );
-  const browserJob = checkJobs.browser;
+  const checkWorkflow = parseWorkflow(path.join(root, ".github/workflows/check.yml"));
+  const browserJob = checkWorkflow.jobs?.browser;
   assert.ok(browserJob, "check.yml must define jobs.browser");
-  assert.equal(browserJob.runsOn, "ubuntu-latest");
+  assert.equal(browserJob["runs-on"], "ubuntu-latest");
+  assert.ok(!browserJob["continue-on-error"], "check.yml jobs.browser must not set continue-on-error");
+  assert.equal(browserJob.if, undefined, "check.yml jobs.browser must not set a disabling if:");
   assert.ok(
     browserJob.steps.some((step) => step.run === expectedInstall),
     `check.yml jobs.browser must run "${expectedInstall}"`,
@@ -305,22 +194,28 @@ test("check.yml and update-dependencies.yml both execute every script in scripts
     (step) => typeof step.run === "string" && step.run.includes("check:browser:engine"),
   );
   assert.ok(checkBrowserStep, "check.yml jobs.browser must have a browser check run step");
+  assert.ok(!checkBrowserStep["continue-on-error"], "check.yml browser step must not set continue-on-error");
+  assert.equal(checkBrowserStep.if, undefined, "check.yml browser step must not set a disabling if:");
+  assertCompatibleShell(checkWorkflow, browserJob, checkBrowserStep, "check.yml#browser");
 
   const checkExecution = executeBrowserRunScript(checkBrowserStep.run);
   assert.equal(checkExecution.status, 0, checkExecution.stderr);
   assert.deepEqual(checkExecution.recorded, expectedCommands);
 
   const checkFailure = executeBrowserRunScript(checkBrowserStep.run, {
-    failTarget: "check:highlight:engine -- --browser=webkit",
+    failTarget: "check:highlight:engine -- --browser=firefox",
   });
   assert.notEqual(checkFailure.status, 0, "check.yml browser step must fail when check:highlight:engine fails");
-
-  const updateJobs = parseWorkflowJobs(
-    fs.readFileSync(path.join(root, ".github/workflows/update-dependencies.yml"), "utf8"),
+  assert.ok(
+    checkFailure.recorded.length < expectedCommands.length,
+    "check.yml browser step must stop early on failure instead of running remaining engines",
   );
-  const updateJob = updateJobs.update;
+
+  const updateWorkflow = parseWorkflow(path.join(root, ".github/workflows/update-dependencies.yml"));
+  const updateJob = updateWorkflow.jobs?.update;
   assert.ok(updateJob, "update-dependencies.yml must define jobs.update");
-  assert.equal(updateJob.runsOn, "ubuntu-latest");
+  assert.equal(updateJob["runs-on"], "ubuntu-latest");
+  assert.ok(!updateJob["continue-on-error"], "update-dependencies.yml jobs.update must not set continue-on-error");
   const installIndex = updateJob.steps.findIndex((step) => step.run === expectedInstall);
   const updateBrowserIndex = updateJob.steps.findIndex(
     (step) => typeof step.run === "string" && step.run.includes("check:browser:engine"),
@@ -331,21 +226,31 @@ test("check.yml and update-dependencies.yml both execute every script in scripts
   assert.ok(installIndex >= 0, `update-dependencies.yml jobs.update must run "${expectedInstall}"`);
   assert.ok(updateBrowserIndex > installIndex, "update-dependencies.yml browser checks must run after Playwright install");
   assert.ok(uploadIndex > updateBrowserIndex, "update-dependencies.yml browser checks must gate artifact upload");
+  const updateBrowserStep = updateJob.steps[updateBrowserIndex];
+  assert.ok(
+    !updateBrowserStep["continue-on-error"],
+    "update-dependencies.yml browser step must not set continue-on-error",
+  );
+  assertCompatibleShell(updateWorkflow, updateJob, updateBrowserStep, "update-dependencies.yml#update");
   assert.equal(
-    updateJob.steps[updateBrowserIndex].if,
+    updateBrowserStep.if,
     "steps.branches.outputs.dev_ahead != 'true' && steps.update.outputs.changed == 'true'",
   );
 
-  const updateExecution = executeBrowserRunScript(updateJob.steps[updateBrowserIndex].run);
+  const updateExecution = executeBrowserRunScript(updateBrowserStep.run);
   assert.equal(updateExecution.status, 0, updateExecution.stderr);
   assert.deepEqual(updateExecution.recorded, expectedCommands);
 
-  const updateFailure = executeBrowserRunScript(updateJob.steps[updateBrowserIndex].run, {
+  const updateFailure = executeBrowserRunScript(updateBrowserStep.run, {
     failTarget: "check:highlight:engine -- --browser=firefox",
   });
   assert.notEqual(
     updateFailure.status,
     0,
     "update-dependencies.yml browser step must fail when check:highlight:engine fails",
+  );
+  assert.ok(
+    updateFailure.recorded.length < expectedCommands.length,
+    "update-dependencies.yml browser step must stop early on failure instead of running remaining engines",
   );
 });
