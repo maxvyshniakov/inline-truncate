@@ -4,6 +4,11 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
+### Changed
+
+- Supported browsers are now written down in the README: the Chrome, Edge and Firefox versions that were current
+  12 months ago, and newer; Safari 18 and newer on macOS and iOS. No code changes.
+
 ## 0.8.1 - 2026-12-26
 
 ### Changed

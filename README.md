@@ -167,6 +167,10 @@ bun add inline-truncate react@^19.2.8 react-dom@^19.2.8
 It depends on [`inline-measure`](https://www.npmjs.com/package/inline-measure),
 also from npmjs.org.
 
+Supported browsers: the Chrome, Edge and Firefox versions that were current 12
+months ago, and newer, and Safari 18 and newer on macOS and iOS (on 28 December
+2026: Chrome and Edge 143+, Firefox 146+, Safari 18+).
+
 The class names are Tailwind utilities, so Tailwind CSS 4 must compile them;
 the package needs no design system. Scan only the package's `dist`, with a
 path relative to your stylesheet:

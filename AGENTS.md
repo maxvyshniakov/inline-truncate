@@ -17,6 +17,8 @@ changelog entries under `## Unreleased`; cut them into a version with
 `bun run release -- <patch|minor|major>` right before pushing to main.
 All default examples and documentation use English.
 
+- Supported browsers: Chrome/Edge 143+, Firefox 146+, Safari 18+ on 28 December 2026; the rule, and when a
+  fallback may go, is `packages/sid-kit/docs/supported-browsers.md` in `maxvyshniakov/sid-kit`.
 - Pushing, CI, releases and publishing: [docs/agents/publishing.md](docs/agents/publishing.md).
 - Checks, the `bun run verify` gate and pins: [docs/agents/checks.md](docs/agents/checks.md).
 - Release, publish, changelog checks and packed-consumer checks come from `@maxvyshniakov/package-kit`
