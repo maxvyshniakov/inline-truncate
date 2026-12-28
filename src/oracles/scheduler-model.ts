@@ -107,7 +107,7 @@ export function brokenLaw(cell: Cell, shown: Shown, glow: number): Broken | null
   const drawn = (at: Shown["cut"]) => (plain ? canvas(at ? at.prefixEnd + MARKER.length + text.length - at.suffixStart : text.length) : drawnWidth(cell, at, glow));
   const broken = (law: Broken["law"], detail: string): Broken => ({ law, detail: `cell ${cell.id} ${JSON.stringify(shown)} in ${width}px: ${detail}` });
 
-  // README: a box without width is not cut; its text is cut once it is shown.
+  // `commitZeroWidth` in src/scheduler.ts: a box without width gets its whole text, unmeasured and so unverified.
   if (width <= 0) return cut === null && shown.text === text && !shown.verified ? null : broken("whole text", "cut or verified, though hidden");
 
   const wholeFits = clearFit || drawn(null) <= width;
