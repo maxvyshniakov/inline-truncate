@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { TextTruncate } from "./index.js";
+import { stubCanvas, stubQueuedFrames, stubRects } from "./__tests__/measured-layout";
 
 afterEach(() => {
   cleanup();
@@ -8,19 +9,12 @@ afterEach(() => {
 });
 
 function setupBatchHarness(width: number) {
-  const frames: FrameRequestCallback[] = [];
-  vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-    frames.push(cb);
-    return frames.length;
-  });
+  const { frames } = stubQueuedFrames();
   vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {
     frames.length = 0;
   });
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    font: "",
-    measureText: (value: string) => ({ width: value.length }),
-  } as unknown as CanvasRenderingContext2D);
+  stubCanvas();
   const flush = () => act(() => {
     while (frames.length > 0) frames.shift()!(0);
   });
@@ -134,9 +128,7 @@ describe("batched DOM probe fidelity (mutant-killing tests)", () => {
 
   it("uses Range painted highlight width when it exceeds the probe box width", () => {
     const { flush } = setupBatchHarness(20);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { width: this.textContent?.length ?? 0, height: 16 } as DOMRect;
-    });
+    stubRects();
     // Painted range extends 6px beyond the box width for highlighted spans.
     vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
       const el = this.commonAncestorContainer as Element;
@@ -164,9 +156,7 @@ describe("batched DOM probe fidelity (mutant-killing tests)", () => {
       removeListener() {},
       dispatchEvent: () => false,
     }) as unknown as MediaQueryList);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { width: this.textContent?.length ?? 0, height: 16 } as DOMRect;
-    });
+    stubRects();
     const { rerender } = render(
       <>
         <TextTruncate mode="end" strategy="measure" text={TEXT} query="oak" />
@@ -186,19 +176,12 @@ describe("batched DOM probe fidelity (mutant-killing tests)", () => {
   });
 
   it("measures remaining cells and removes measurement roots when one cell throws mid-batch", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      frames.push(cb);
-      return frames.length;
-    });
+    const { frames } = stubQueuedFrames();
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {
       frames.length = 0;
     });
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(20);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText: (value: string) => ({ width: value.length }),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvas();
     const rootsBefore = document.body.children.length;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.textContent?.includes("BOOM")) {

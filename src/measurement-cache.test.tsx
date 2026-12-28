@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { TextTruncate } from "./index";
 import { widthCacheKey } from "./scheduler";
+import { stubCanvas, stubQueuedFrames } from "./__tests__/measured-layout";
 
 // Cached widths are reused across frames, so every input a width depends on
 // must drop what it changes. Here the DOM probe draws highlights 4px wider per
@@ -33,12 +34,9 @@ function scene(initialWidth: number, extra = HIGHLIGHT_EXTRA) {
   } as unknown as typeof ResizeObserver;
   const fonts = Object.assign(new EventTarget(), { status: "loaded" });
   Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
-  const frames: FrameRequestCallback[] = [];
-  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
+  const { frames } = stubQueuedFrames();
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    font: "", measureText: (value: string) => ({ width: value.length }),
-  } as unknown as CanvasRenderingContext2D);
+  stubCanvas();
   let scale = 1;
   const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return { width: drawnWidth(this) * scale, height: 16 } as DOMRect;

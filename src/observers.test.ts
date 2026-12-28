@@ -1,19 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { subscribeResolutionChange } from "./observers";
+import { fakeMatchMedia, type FakeMediaQuery } from "./__tests__/measured-layout";
 
 function createFakeWindow(initialDpr = 1) {
   let dpr = initialDpr;
-  const queries: { media: string; listeners: Set<() => void> }[] = [];
-  const matchMedia = vi.fn((media: string) => {
-    const query = { media, listeners: new Set<() => void>() };
-    queries.push(query);
-    return {
-      media,
-      matches: true,
-      addEventListener: (_type: string, listener: () => void) => query.listeners.add(listener),
-      removeEventListener: (_type: string, listener: () => void) => query.listeners.delete(listener),
-    } as unknown as MediaQueryList;
-  });
+  const queries: FakeMediaQuery[] = [];
+  const matchMedia = vi.fn(fakeMatchMedia(queries));
   const win = {
     get devicePixelRatio() {
       return dpr;

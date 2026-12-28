@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { TextTruncate } from "./index.js";
+import { stubCanvas } from "./__tests__/measured-layout";
 
 const OLD = "oak-collection-spring-lookbook.pdf";
 const NEW = "walnut-collection-autumn-pricelist.pdf";
@@ -15,10 +16,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
   vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(20);
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    font: "",
-    measureText: (value: string) => ({ width: value.length }),
-  } as unknown as CanvasRenderingContext2D);
+  stubCanvas();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return { width: this.textContent!.length, height: 16 } as DOMRect;
   });

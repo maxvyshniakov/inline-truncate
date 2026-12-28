@@ -2,7 +2,15 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { TextTruncate } from "./index";
-import { resetMeasuredLayoutGlobals, stubMeasuredLayout } from "./__tests__/measured-layout";
+import {
+  fakeMatchMedia,
+  resetMeasuredLayoutGlobals,
+  stubCanvas,
+  stubMeasuredLayout,
+  stubQueuedFrames,
+  stubRects,
+  type FakeMediaQuery,
+} from "./__tests__/measured-layout";
 
 afterEach(() => {
   cleanup();
@@ -50,25 +58,15 @@ describe("the device pixel ratio", () => {
   function resolution() {
     let ratio = 1;
     vi.spyOn(window, "devicePixelRatio", "get").mockImplementation(() => ratio);
-    const queries: { media: string; listeners: Set<() => void> }[] = [];
-    const match = vi.spyOn(window, "matchMedia").mockImplementation((media) => {
-      const query = { media, listeners: new Set<() => void>() };
-      queries.push(query);
-      return {
-        media, matches: true,
-        addEventListener: (_type: string, listener: () => void) => query.listeners.add(listener),
-        removeEventListener: (_type: string, listener: () => void) => query.listeners.delete(listener),
-      } as unknown as MediaQueryList;
-    });
+    const queries: FakeMediaQuery[] = [];
+    const match = vi.spyOn(window, "matchMedia").mockImplementation(fakeMatchMedia(queries));
     const live = () => queries.filter((query) => query.listeners.size > 0);
     return { match, live, change: (next: number) => { ratio = next; act(() => { for (const query of live()) for (const listener of query.listeners) listener(); }); } };
   }
 
   it("remeasures highlighted plain text when it changes, and stops listening without a match", () => {
     const flush = queuedFrames(16);
-    const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { width: this.textContent?.length ?? 0, height: 16 } as DOMRect;
-    });
+    const reads = stubRects();
     const dpr = resolution();
     const text = "plain-spring-long-file-name.pdf";
     const { rerender } = render(<TextTruncate mode="middle" text={text} query="spring" />);
@@ -86,9 +84,7 @@ describe("the device pixel ratio", () => {
 
   it("starts listening when a new query or a new text brings a match", () => {
     const flush = queuedFrames(16);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { width: this.textContent?.length ?? 0, height: 16 } as DOMRect;
-    });
+    stubRects();
     const dpr = resolution();
     const { rerender } = render(<TextTruncate mode="middle" text="plain-long-file-name.pdf" query="spring" />);
     flush();
@@ -106,9 +102,7 @@ describe("the device pixel ratio", () => {
 
   it("remeasures plain text measured in the DOM (a style Canvas cannot express)", () => {
     const layout = stubMeasuredLayout(16, { characterWidth: 1, queuedFrames: true, stubFonts: false });
-    const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { width: this.textContent?.length ?? 0, height: 16 } as DOMRect;
-    });
+    const reads = stubRects();
     const dpr = resolution();
     const { container } = render(<TextTruncate mode="middle" text="plain-long-file-name.pdf" />);
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
@@ -197,12 +191,9 @@ describe("the device pixel ratio", () => {
   it("drops the resolution listener when an instance collapses to zero width", () => {
     let width = 16;
     globalThis.ResizeObserver = class { observe() {} disconnect() {} } as unknown as typeof ResizeObserver;
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
+    const { frames } = stubQueuedFrames();
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "", measureText: (value: string) => ({ width: value.length }),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvas();
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       return { width: this.hasAttribute("data-truncate") ? width : (this.textContent?.length ?? 0), height: 16 } as DOMRect;
     });
@@ -222,21 +213,10 @@ describe("the device pixel ratio", () => {
 
   it("routes resolution subscription and DPR reads through element.ownerDocument.defaultView", () => {
     const flush = queuedFrames(16);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { width: this.textContent?.length ?? 0, height: 16 } as DOMRect;
-    });
+    stubRects();
     const globalMatch = vi.spyOn(window, "matchMedia");
-    const viewQueries: { media: string; listeners: Set<() => void> }[] = [];
-    const viewMatch = vi.fn((media: string) => {
-      const query = { media, listeners: new Set<() => void>() };
-      viewQueries.push(query);
-      return {
-        media,
-        matches: true,
-        addEventListener: (_type: string, listener: () => void) => query.listeners.add(listener),
-        removeEventListener: (_type: string, listener: () => void) => query.listeners.delete(listener),
-      } as unknown as MediaQueryList;
-    });
+    const viewQueries: FakeMediaQuery[] = [];
+    const viewMatch = vi.fn(fakeMatchMedia(viewQueries));
     const fakeView = Object.create(window, {
       devicePixelRatio: { get: () => 3 },
       matchMedia: { value: viewMatch },
@@ -421,11 +401,7 @@ describe("first-paint truncation on mount in middle mode", () => {
 
   it("batches 30 freshly mounted middle-mode instances before RAF with shared Canvas caching", async () => {
     const layout = stubMeasuredLayout(100, { queuedFrames: true, stubRect: true, stubFonts: false });
-    const measureText = vi.fn((value: string) => ({ width: value.length * 10 }));
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText,
-    } as unknown as CanvasRenderingContext2D);
+    const { measureText } = stubCanvas((value) => value.length * 10);
     const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
     reads.mockClear();
 
@@ -504,29 +480,16 @@ describe("first-paint truncation on mount in middle mode", () => {
 });
 
 describe("subpixel fit boundaries", () => {
-  function mockComputedBox(
-    root: HTMLElement,
-    box: {
-      width: string;
-      boxSizing?: string;
-      paddingLeft?: string;
-      paddingRight?: string;
-      borderLeftWidth?: string;
-      borderRightWidth?: string;
-    },
-  ) {
+  // Overrides computed properties of the TextTruncate root; the box is read live.
+  function mockComputedBox(box: () => Partial<CSSStyleDeclaration>) {
     const nativeGetComputedStyle = window.getComputedStyle.bind(window);
-    return vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
       const style = nativeGetComputedStyle(el, pseudo);
-      if (el !== root) return style;
+      if (!el.hasAttribute("data-truncate")) return style;
       return new Proxy(style, {
         get(target, prop, receiver) {
-          if (prop === "width") return box.width;
-          if (prop === "boxSizing" && box.boxSizing !== undefined) return box.boxSizing;
-          if (prop === "paddingLeft" && box.paddingLeft !== undefined) return box.paddingLeft;
-          if (prop === "paddingRight" && box.paddingRight !== undefined) return box.paddingRight;
-          if (prop === "borderLeftWidth" && box.borderLeftWidth !== undefined) return box.borderLeftWidth;
-          if (prop === "borderRightWidth" && box.borderRightWidth !== undefined) return box.borderRightWidth;
+          const overrides = box();
+          if (Object.hasOwn(overrides, prop)) return Reflect.get(overrides, prop);
           const value = Reflect.get(target, prop, receiver);
           return typeof value === "function" ? value.bind(target) : value;
         },
@@ -536,11 +499,7 @@ describe("subpixel fit boundaries", () => {
 
   it("resolves exact subpixel width from computedStyle.width with no second commit after ResizeObserver delivery", () => {
     const layout = stubMeasuredLayout(43, { queuedFrames: true, stubFonts: false });
-    const measureText = vi.fn((value: string) => ({ width: value === "Sofas" ? 42.96 : value.length * 8 }));
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText,
-    } as unknown as CanvasRenderingContext2D);
+    const { measureText } = stubCanvas((value) => value === "Sofas" ? 42.96 : value.length * 8);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute("data-truncate")) return { width: 43, height: 24 } as DOMRect;
       return { width: this.textContent === "Sofas" ? 43.21875 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
@@ -553,7 +512,7 @@ describe("subpixel fit boundaries", () => {
       </React.Profiler>,
     );
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
-    mockComputedBox(root, { width: "43.21875px" });
+    mockComputedBox(() => ({ width: "43.21875px" }));
 
     layout.flush();
     expect(root.dataset.truncateState).toBeUndefined();
@@ -582,10 +541,7 @@ describe("subpixel fit boundaries", () => {
     let boxWidth = 177.265625;
     let probeWidth = 177.265625;
 
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText: (value: string) => ({ width: value === full ? 177.4140625 : value.length * 8 }),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvas((value) => value === full ? 177.4140625 : value.length * 8);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute("data-truncate")) return { width: boxWidth, height: 24 } as DOMRect;
       return { width: this.textContent === full ? probeWidth : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
@@ -593,18 +549,7 @@ describe("subpixel fit boundaries", () => {
 
     const { container, rerender } = render(<TextTruncate mode="end" text={full} query="as" />);
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
-    const nativeGetComputedStyle = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
-      const style = nativeGetComputedStyle(el, pseudo);
-      if (el !== root) return style;
-      return new Proxy(style, {
-        get(target, prop, receiver) {
-          if (prop === "width") return `${boxWidth}px`;
-          const value = Reflect.get(target, prop, receiver);
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      });
-    });
+    mockComputedBox(() => ({ width: `${boxWidth}px` }));
 
     layout.flush();
     expect(root.dataset.truncateState).toBeUndefined();
@@ -627,22 +572,8 @@ describe("subpixel fit boundaries", () => {
   it("keeps the full text on a middle-mode close call that fits in the DOM, without ever committing the Canvas cut", () => {
     const layout = stubMeasuredLayout(177, { queuedFrames: true, stubFonts: false });
     const full = "Lomboc boat bookcase";
-    const nativeGetComputedStyle = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
-      const style = nativeGetComputedStyle(el, pseudo);
-      if (!(el instanceof HTMLElement) || !el.hasAttribute("data-truncate")) return style;
-      return new Proxy(style, {
-        get(target, prop, receiver) {
-          if (prop === "width") return "177.265625px";
-          const value = Reflect.get(target, prop, receiver);
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      });
-    });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText: (value: string) => ({ width: value === full ? 177.4140625 : value.length * 8 }),
-    } as unknown as CanvasRenderingContext2D);
+    mockComputedBox(() => ({ width: "177.265625px" }));
+    stubCanvas((value) => value === full ? 177.4140625 : value.length * 8);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute("data-truncate")) return { width: 177.265625, height: 24 } as DOMRect;
       return { width: this.textContent === full ? 177.265625 : (this.textContent?.length ?? 0) * 8, height: 24 } as DOMRect;
@@ -678,10 +609,7 @@ describe("subpixel fit boundaries", () => {
     let probeTextWidth = 43.21875;
     let canvasWidth = 42.96;
 
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText: (value: string) => ({ width: value === "Sofas" ? canvasWidth : value.length * 8 }),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvas((value) => value === "Sofas" ? canvasWidth : value.length * 8);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute("data-truncate")) return { width: 61.21875, height: 24 } as DOMRect;
       return {
@@ -692,14 +620,14 @@ describe("subpixel fit boundaries", () => {
 
     const { container, rerender } = render(<TextTruncate mode="end" text="Sofas" query="of" />);
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
-    mockComputedBox(root, {
+    mockComputedBox(() => ({
       width: "61.21875px",
       boxSizing: "border-box",
       paddingLeft: "8px",
       paddingRight: "8px",
       borderLeftWidth: "1px",
       borderRightWidth: "1px",
-    });
+    }));
 
     // Fits exact content width 43.21875px (exceeds integer 59 - 16 = 43).
     layout.flush();
@@ -718,10 +646,7 @@ describe("subpixel fit boundaries", () => {
 
   it("ignores transformed getBoundingClientRect width and uses transform-free computedStyle.width", () => {
     const layout = stubMeasuredLayout(43, { queuedFrames: true, stubFonts: false });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText: (value: string) => ({ width: value === "Sofas" ? 42.96 : value.length * 8 }),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvas((value) => value === "Sofas" ? 42.96 : value.length * 8);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       // Simulate an ancestor CSS transform scaling the root's bounding rect
       // down to 42.7px (still within 0.6px of clientWidth=43, which would
@@ -732,7 +657,7 @@ describe("subpixel fit boundaries", () => {
 
     const { container } = render(<TextTruncate mode="end" ellipsis="start" text="Sofas" query="of" />);
     const root = container.querySelector<HTMLElement>("[data-truncate]")!;
-    mockComputedBox(root, { width: "43.21875px" });
+    mockComputedBox(() => ({ width: "43.21875px" }));
 
     layout.flush();
     expect(root.dataset.truncateState).toBeUndefined();

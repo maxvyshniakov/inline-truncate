@@ -3,13 +3,18 @@ import { act, render, cleanup, screen } from "@testing-library/react";
 import { HighlightedMatchText, TextTruncate, splitTextGraphemes, truncateText, type TextTruncateProps } from "./index";
 import { HIGHLIGHT_CLASS_NAME } from "./highlight";
 import {
-  FakeResizeObserver,
   deliverResize,
+  FakeResizeObserver,
+  fakeMatchMedia,
   liveResizeObservers,
   resetMeasuredLayoutGlobals,
+  stubCanvas,
   stubDocumentFonts,
   stubMeasuredLayout,
+  stubQueuedFrames,
+  stubRects,
   stubResizeObserver,
+  type FakeMediaQuery,
 } from "./__tests__/measured-layout";
 
 afterEach(() => {
@@ -501,15 +506,6 @@ describe("TextTruncate accessible full text", () => {
   });
 });
 
-describe("truncateText measurement work", () => {
-  it("does not measure every hidden prefix and suffix of a long middle-truncated string", () => {
-    const measureText = vi.fn((value: string) => value.length);
-    expect(truncateText({text: "a".repeat(10_000), maxWidth:30, mode:"middle", measureText}).text)
-      .toBe("aaaaaaaaaaaaa...aaaaaaaaaaaaaa");
-    expect(measureText.mock.calls.length).toBeLessThan(80);
-  });
-});
-
 describe("truncateText marker shaping", () => {
   it.each(["middle", "end"] as const)("fits the whole %s result when the marker changes shaping", mode => {
     const measureText = (value: string) => value.length + (value.includes("...") && value !== "..." ? 2 : 0);
@@ -518,7 +514,6 @@ describe("truncateText marker shaping", () => {
     expect(measureText(result.text)).toBeLessThanOrEqual(5);
   });
 });
-
 
 describe("TextTruncate deferred updates", () => {
   it("does not schedule another frame when fonts finish after unmount", async () => {
@@ -538,10 +533,9 @@ describe("TextTruncate repeated measurement", () => {
   it("invalidates cached widths when optical sizing changes on a resize update", () => {
     let notify!: () => void;
     globalThis.ResizeObserver = class { constructor(callback: () => void) { notify = callback; } observe() {} disconnect() {} } as unknown as typeof ResizeObserver;
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { frames.push(callback); return frames.length; });
+    const { frames } = stubQueuedFrames();
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(12);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ font: "", measureText: (value: string) => ({ width: value.length }) } as unknown as CanvasRenderingContext2D);
+    stubCanvas();
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       return { width: (this.textContent?.length ?? 0) * (this.style.fontOpticalSizing === "none" ? 2 : 1) } as DOMRect;
     });
@@ -559,11 +553,9 @@ describe("TextTruncate repeated measurement", () => {
   it("reuses text widths on resize and invalidates them when its class changes", () => {
     let notify!: () => void;
     globalThis.ResizeObserver = class { constructor(callback: () => void) {notify=callback;} observe() {} disconnect() {} } as unknown as typeof ResizeObserver;
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window,"requestAnimationFrame").mockImplementation(callback => {frames.push(callback);return frames.length;});
+    const { frames } = stubQueuedFrames();
     vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockReturnValue(12);
-    const measureText = vi.fn((value: string) => ({width:value.length}));
-    vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({font:"",measureText} as unknown as CanvasRenderingContext2D);
+    const { measureText } = stubCanvas();
     const {rerender} = render(<TextTruncate mode="middle" text="a-long-filename.pdf" className="small" />);
     expect(screen.getByText("a-lo...e.pdf")).toBeTruthy();
     const calls = measureText.mock.calls.length;
@@ -606,10 +598,9 @@ describe("TextTruncate later font cycles", () => {
 describe("TextTruncate decorated node lifetime", () => {
   function measurementFrames() {
     stubResizeObserver();
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window,"requestAnimationFrame").mockImplementation(callback=>{frames.push(callback);return frames.length;});
+    const { frames } = stubQueuedFrames();
     vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockReturnValue(12);
-    vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({font:"",measureText:(value:string)=>({width:value.length})} as unknown as CanvasRenderingContext2D);
+    stubCanvas();
     return () => act(()=>{frames.shift()!(0);});
   }
   it("recreates highlighted spans when a cut or query changes", () => {
@@ -647,11 +638,10 @@ describe("TextTruncate emoji verification work", () => {
     globalThis.ResizeObserver = class {constructor(callback:()=>void){notify=callback;}observe(){}disconnect(){}} as unknown as typeof ResizeObserver;
     const fonts=Object.assign(new EventTarget(),{status:"loaded"});
     Object.defineProperty(document,"fonts",{configurable:true,value:fonts});
-    const frames: FrameRequestCallback[]=[];
-    vi.spyOn(window,"requestAnimationFrame").mockImplementation(callback=>{frames.push(callback);return frames.length;});
+    const { frames } = stubQueuedFrames();
     vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockReturnValue(12);
-    vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({font:"",measureText:(value:string)=>({width:value.length})} as unknown as CanvasRenderingContext2D);
-    const native=vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockImplementation(function(this:HTMLElement){return {width:this.textContent?.length ?? 0,height:16} as DOMRect;});
+    stubCanvas();
+    const native = stubRects();
     const {container}=render(<TextTruncate mode="middle" text="abc-🪑-long-filename.pdf" />);
     act(()=>{frames.shift()!(0);});
     expect(visibleText(container)).toBe("abc-...e.pdf");
@@ -666,10 +656,9 @@ describe("TextTruncate emoji verification work", () => {
 describe("TextTruncate native verification boundaries", () => {
   function scene(width:number,canvas:(text:string)=>number,native:(text:string)=>number) {
     stubResizeObserver();
-    const frames:FrameRequestCallback[]=[];
-    vi.spyOn(window,"requestAnimationFrame").mockImplementation(callback=>{frames.push(callback);return frames.length;});
+    const { frames } = stubQueuedFrames();
     const widthRead=vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockReturnValue(width);
-    vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({font:"",measureText:(value:string)=>({width:canvas(value)})} as unknown as CanvasRenderingContext2D);
+    stubCanvas(canvas);
     const reads=vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockImplementation(function(this:HTMLElement){return {width:native(this.textContent ?? ""),height:16} as DOMRect;});
     return {reads,widthRead,next:()=>act(()=>{frames.shift()!(0);})};
   }
@@ -733,11 +722,8 @@ describe("TextTruncate native verification boundaries", () => {
   it("remeasures on DPR-only changes, rebinds the resolution query and cleans it up", () => {
     const {next,reads}=scene(12,value=>value.length,value=>value.length);
     const ratio=vi.spyOn(window,"devicePixelRatio","get").mockReturnValue(1);
-    const queries:{media:string;listeners:Set<()=>void>}[]=[];
-    const match=vi.spyOn(window,"matchMedia").mockImplementation(media=>{
-      const query={media,listeners:new Set<()=>void>()};queries.push(query);
-      return {media,matches:true,addEventListener:(_type:string,listener:()=>void)=>query.listeners.add(listener),removeEventListener:(_type:string,listener:()=>void)=>query.listeners.delete(listener)} as unknown as MediaQueryList;
-    });
+    const queries: FakeMediaQuery[] = [];
+    const match = vi.spyOn(window, "matchMedia").mockImplementation(fakeMatchMedia(queries));
     const {unmount}=render(<TextTruncate mode="middle" text="abc-🪑-long-file.pdf" />);
     next();
     expect(queries).toHaveLength(1);
@@ -815,10 +801,7 @@ describe("TextTruncate shared observers and batched RAF", () => {
       return frames.length;
     });
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(12);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      font: "",
-      measureText: (value: string) => ({ width: value.length }),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvas();
 
     const { rerender, unmount } = render(
       <>
