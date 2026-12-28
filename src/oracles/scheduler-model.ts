@@ -62,9 +62,32 @@ export function owesClip({ fitted, stale }: Painted, width: number): boolean {
   return stale || width < fitted;
 }
 
-/** Widths read from the DOM follow the device pixel ratio: emoji, a style Canvas cannot measure, or a match. */
-export function followsResolution({ text, query, dom }: Cell): boolean {
+/** Emoji, a style Canvas cannot measure, or a match: the widths come from the DOM. */
+function readsDom({ text, query, dom }: Cell): boolean {
   return EMOJI.test(text) || dom || matchCount(text, query) > 0;
+}
+
+/** Widths read from the DOM follow the device pixel ratio. A hidden box is not measured, so only its emoji, known from the text, count. */
+export function followsResolution(cell: Cell): boolean {
+  return cell.width > 0 ? readsDom(cell) : EMOJI.test(cell.text);
+}
+
+/**
+ * Does a middle-mode cell that asks for its cut have it at once? Canvas answers
+ * at once, and so does a cut already made for this box (`measuredFor`). DOM widths
+ * wait for the batch, and a hidden box for a frame that finds it shown.
+ */
+export function settlesAtOnce(cell: Cell, measuredFor: number | undefined): boolean {
+  return cell.width > 0 && (measuredFor === cell.width || !readsDom(cell));
+}
+
+/** Whether a cell waits for the next frame; "maybe" when it settled another way since it asked. */
+export type Wait = "owed" | "maybe";
+
+/** How many frames may be pending: one is enough for every cell, and a frame nobody waits for is waste. */
+export function framesAllowed(waits: readonly Wait[]): readonly number[] {
+  if (waits.includes("owed")) return [1];
+  return waits.length > 0 ? [0, 1] : [0];
 }
 
 export interface Broken {
@@ -83,6 +106,9 @@ export function brokenLaw(cell: Cell, shown: Shown, glow: number): Broken | null
   const clearFit = !dom && !EMOJI.test(text) && canvas(text.length) <= width - 2 - matches;
   const drawn = (at: Shown["cut"]) => (plain ? canvas(at ? at.prefixEnd + MARKER.length + text.length - at.suffixStart : text.length) : drawnWidth(cell, at, glow));
   const broken = (law: Broken["law"], detail: string): Broken => ({ law, detail: `cell ${cell.id} ${JSON.stringify(shown)} in ${width}px: ${detail}` });
+
+  // README: a box without width is not cut; its text is cut once it is shown.
+  if (width <= 0) return cut === null && shown.text === text && !shown.verified ? null : broken("whole text", "cut or verified, though hidden");
 
   const wholeFits = clearFit || drawn(null) <= width;
   if (wholeFits !== (cut === null)) return broken("whole text", wholeFits ? "cut, though the whole text fits" : `whole, but ${drawn(null)}px wide`);

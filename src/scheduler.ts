@@ -285,26 +285,26 @@ function resolveLang(element: Element, flush: FlushContext): string {
 }
 
 function isSameStyle(prev: StyleSnapshot, computed: CSSStyleDeclaration, lang: string, dpr: number): boolean {
-  return prev.dpr === dpr
-    && prev.lang === lang
-    && prev.fontSize === computed.fontSize
-    && prev.fontFamily === computed.fontFamily
-    && prev.fontWeight === computed.fontWeight
-    && prev.fontStyle === computed.fontStyle
-    && prev.fontKerning === computed.fontKerning
-    && prev.fontStretch === computed.fontStretch
-    && prev.fontVariantCaps === computed.fontVariantCaps
-    && prev.letterSpacing === computed.letterSpacing
-    && prev.fontFeatureSettings === computed.fontFeatureSettings
-    && prev.fontVariationSettings === computed.fontVariationSettings
-    && prev.fontVariantNumeric === computed.fontVariantNumeric
-    && prev.fontOpticalSizing === computed.fontOpticalSizing
-    && prev.wordSpacing === computed.wordSpacing
-    && prev.textTransform === computed.textTransform
-    && prev.direction === computed.direction
-    // Avoid reading the expensive `font` shorthand serializer on every hit
-    // when longhand font properties are already populated by the engine.
-    && (prev.fontFamily !== "" || prev.font === computed.font);
+  if (prev.dpr !== dpr) return false;
+  if (prev.lang !== lang) return false;
+  if (prev.fontSize !== computed.fontSize) return false;
+  if (prev.fontFamily !== computed.fontFamily) return false;
+  if (prev.fontWeight !== computed.fontWeight) return false;
+  if (prev.fontStyle !== computed.fontStyle) return false;
+  if (prev.fontKerning !== computed.fontKerning) return false;
+  if (prev.fontStretch !== computed.fontStretch) return false;
+  if (prev.fontVariantCaps !== computed.fontVariantCaps) return false;
+  if (prev.letterSpacing !== computed.letterSpacing) return false;
+  if (prev.fontFeatureSettings !== computed.fontFeatureSettings) return false;
+  if (prev.fontVariationSettings !== computed.fontVariationSettings) return false;
+  if (prev.fontVariantNumeric !== computed.fontVariantNumeric) return false;
+  if (prev.fontOpticalSizing !== computed.fontOpticalSizing) return false;
+  if (prev.wordSpacing !== computed.wordSpacing) return false;
+  if (prev.textTransform !== computed.textTransform) return false;
+  if (prev.direction !== computed.direction) return false;
+  // Avoid reading the expensive `font` shorthand serializer on every hit
+  // when longhand font properties are already populated by the engine.
+  return prev.fontFamily !== "" || prev.font === computed.font;
 }
 
 function captureStyle(computed: CSSStyleDeclaration, lang: string, dpr: number): StyleSnapshot {

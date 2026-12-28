@@ -27,7 +27,13 @@
 - Gaps: `slotfather run -n 1 -- bunx oracle-gaps --package . --config vitest.oracles.config.ts --source src/<file>.ts`
   (omit `--source` for a full sweep; `0.0.11+` shares `~/.cache/oracle-gaps/store` across worktrees, reports `uncovered`,
   and supports `oracle-gaps start` / `watch` / `stop`).
-- Known gaps in `src/scheduler.ts`: `measureJobImmediate` and `cancelIdleFrame` (inline-truncate#18).
+- `oracle-gaps` 0.0.11 reports a false kill when a surviving mutant's full run passes its work budget (TanStack/oracles#352).
+  A kill of 0 seconds in `results.json` that names many histories proves nothing: apply that mutant by hand and run the suite.
+- Mutants in `src/scheduler.ts` that change nothing, so no law can reject them:
+  - `measureJobImmediate`, `width <= 0 || !computed || !style` (`<=` to `<`, either `||` to `&&`): `readJobLayout` returns
+    width 0 exactly when it returns no computed style and no snapshot. The checks repeat each other for the type checker.
+  - `cancelIdleFrame` and `scheduleJob`, `scheduledCancelFn?.call` to `.call`: it is null only while no frame is scheduled,
+    and neither gets there then. Every supported browser has `cancelAnimationFrame`.
 
 ## Heavy checks
 - `bun run verify`, `bun run verify:browser`, and the pre-push hook take one slotfather slot themselves (`scripts/run-leased.mjs`
