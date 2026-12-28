@@ -65,11 +65,11 @@ interface Settled {
   shown: Shown;
 }
 
-/** A cell the browser paints, or one that left: is the temporary clip on its root, and is it owed? */
+/** A cell the browser paints, or one that left: the inline overflow of its root, and does it owe the temporary clip? */
 interface Clip {
   id: number;
   owed: boolean;
-  clipped: boolean;
+  overflow: string;
 }
 
 /** A settled cell, and whether it listens for device pixel ratio changes. */
@@ -197,7 +197,8 @@ interface LiveCell {
   /** The component's layout effect after a render. */
   layoutEffect: () => void;
   clip: () => void;
-  isClipped: () => boolean;
+  /** The root's inline overflow: "hidden" is the clip, "" is none. */
+  overflow: () => string;
   /** Subscribes or unsubscribes, as the component does when the need may have changed. */
   syncResolutionNeed: () => void;
   listens: () => boolean;
@@ -275,7 +276,7 @@ function createCell(spec: CellSpec, host: HTMLElement, hooks: Hooks): LiveCell {
       el.style.overflow = "hidden";
       job.clipOverride = true;
     },
-    isClipped: () => style.overflow === "hidden",
+    overflow: () => style.overflow,
     syncResolutionNeed: () => {
       known = need();
       listens = job.emojiText || job.lastNeedsDOM || job.lastHasMatch;
@@ -325,15 +326,15 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
     const settle = (id: number) => {
       const cell = live.get(id)!;
       painted.set(id, { fitted: cell.spec.width, stale: false });
-      clips.push({ id, owed: false, clipped: cell.isClipped() });
+      clips.push({ id, owed: false, overflow: cell.overflow() });
       listening.push({ cell: toCell(cell.spec), listens: cell.listens() });
       states.add(cell.listens() ? "follows-resolution" : "ignores-resolution");
     };
     const release = (cell: LiveCell) => {
       cell.job.active = false;
-      if (cell.isClipped()) states.add("left-while-clipped");
+      if (cell.overflow() === "hidden") states.add("left-while-clipped");
       liftClip(cell.job);
-      clips.push({ id: cell.spec.id, owed: false, clipped: cell.isClipped() });
+      clips.push({ id: cell.spec.id, owed: false, overflow: cell.overflow() });
       cancelJob(cell.job);
       cell.el.remove();
       owing.delete(cell.spec.id);
@@ -356,8 +357,8 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
       for (const [id, screen] of painted) {
         const cell = live.get(id)!;
         if (!owesClip(screen, cell.spec.width)) continue;
-        clips.push({ id, owed: true, clipped: cell.isClipped() });
-        if (cell.isClipped()) states.add(screen.stale ? "clipped-for-fonts" : "clipped-for-width");
+        clips.push({ id, owed: true, overflow: cell.overflow() });
+        if (cell.overflow() === "hidden") states.add(screen.stale ? "clipped-for-fonts" : "clipped-for-width");
       }
     };
     const frame = () => {
@@ -367,6 +368,10 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
       painted.clear();
       commit();
       for (const id of live.keys()) settle(id);
+    };
+    // React commits a cell's own render before the cell's next one.
+    const commitPendingRender = (cell: LiveCell) => {
+      if (rendering.has(cell)) commit();
     };
     const measure = ({ job, spec }: LiveCell) => {
       if (spec.mode !== "middle") {
@@ -391,6 +396,7 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
         } else if (op.type === "update") {
           const entry = live.get(op.id);
           if (!entry) continue;
+          commitPendingRender(entry);
           states.add("updated");
           const prev = entry.spec;
           if (prev.text !== op.text) {
@@ -418,6 +424,7 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
         } else if (op.type === "requery") {
           const entry = live.get(op.id);
           if (!entry || entry.spec.query === op.query) continue;
+          commitPendingRender(entry);
           states.add("requeried");
           entry.spec = { ...entry.spec, query: op.query };
           entry.job.query = op.query;
@@ -429,8 +436,8 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
           const entry = live.get(op.id);
           if (!entry) continue;
           states.add("resized");
-          // The resize observer settles a new width in the next frame.
-          defer(op.id);
+          // The resize observer reports after React committed, and settles the new width in the next frame.
+          commit();
           entry.spec.width = op.width;
           setElWidth(entry.el, op.width);
           if (op.width < (entry.job.renderedWidth ?? entry.job.completedWidth ?? 0)) entry.clip();
@@ -562,19 +569,77 @@ const flip = <T,>(items: T[], picked: (item: T) => boolean, change: (item: T) =>
   return items.map((item, index) => (index === at ? change(item) : item));
 };
 
+const SHORT_CELL = { id: 0, text: "short", query: undefined, mode: "middle", startEllipsis: false } as const;
+const restyleShort = (kind: CellKind): Op => ({ type: "update", ...SHORT_CELL, kind });
+
+/** Operations that reach a cell whose own render is pending: React commits that render first. */
+const PENDING_RENDER_HISTORIES: Array<{ name: string; enters: string[]; build: () => SchedulerHistory }> = [
+  {
+    name: "a box widens and its cell updates before the first render commits",
+    enters: ["resized", "updated", "clipped-for-width"],
+    build: () => ({
+      glow: 1,
+      ops: [
+        { type: "mount", spec: { ...SHORT_CELL, width: 100, kind: "plain" } },
+        { type: "resize", id: 0, width: 400 },
+        restyleShort("plain"),
+        { type: "commit" },
+        { type: "resize", id: 0, width: 160 },
+        { type: "commit" },
+      ],
+    }),
+  },
+  {
+    name: "a box narrows and its cell updates before the first render commits",
+    enters: ["resized", "updated"],
+    build: () => ({
+      glow: 1,
+      ops: [
+        { type: "mount", spec: { ...SHORT_CELL, width: 400, kind: "plain" } },
+        { type: "resize", id: 0, width: 100 },
+        restyleShort("plain"),
+        { type: "commit" },
+        { type: "resize", id: 0, width: 100 },
+        { type: "flush" },
+      ],
+    }),
+  },
+  {
+    name: "a cell updates twice before its render commits",
+    enters: ["resized", "updated"],
+    build: () => ({
+      glow: 1,
+      ops: [
+        { type: "mount", spec: { ...SHORT_CELL, width: 400, kind: "plain" } },
+        { type: "resize", id: 0, width: 100 },
+        restyleShort("dom"),
+        restyleShort("plain"),
+        { type: "commit" },
+        { type: "resize", id: 0, width: 100 },
+      ],
+    }),
+  },
+];
+
 /** A wrong answer for each law of the clip and of the resolution need, with the history that shows it. */
 const CLIP_AND_NEED_FAULTS: Array<{ name: string; law: string; history: string; corrupt: (result: Result) => Partial<Run> }> = [
   {
     name: "a scheduler that lifts the clip of a narrowed box before it measured",
     law: "clipped until measured",
     history: "boxes narrow and fonts change",
-    corrupt: ({ clips }) => ({ clips: flip(clips, ({ owed }) => owed, (clip) => ({ ...clip, clipped: false })) }),
+    corrupt: ({ clips }) => ({ clips: flip(clips, ({ owed }) => owed, (clip) => ({ ...clip, overflow: "" })) }),
   },
   {
     name: "a scheduler that leaves the clip on a settled cell",
     law: "clip lifted",
     history: "boxes narrow and fonts change",
-    corrupt: ({ clips }) => ({ clips: flip(clips, ({ owed }) => !owed, (clip) => ({ ...clip, clipped: true })) }),
+    corrupt: ({ clips }) => ({ clips: flip(clips, ({ owed }) => !owed, (clip) => ({ ...clip, overflow: "hidden" })) }),
+  },
+  {
+    name: "a scheduler that lifts the clip by writing another overflow",
+    law: "clip lifted",
+    history: "boxes narrow and fonts change",
+    corrupt: ({ clips }) => ({ clips: flip(clips, ({ owed }) => !owed, (clip) => ({ ...clip, overflow: "visible" })) }),
   },
   {
     name: "a scheduler that lifts a clip that is not there",
@@ -615,7 +680,7 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
       "After any order of mount, update, query change, resize, font change and unmount, every surviving cell shows the whole text when it fits and otherwise a cut that fits, misses no longer one that surely fits, and says truthfully whether the DOM verified it. A middle-mode cell that mounted or changed shows it at the next commit, before any frame. The cuts are those of measuring each cell alone, and no probe root is left in the document. A cell whose string was cut for a wider box, or before the fonts changed, is clipped at every commit until it is measured again; a settled cell and one that left are not, and nothing else writes its overflow. A settled cell listens for device pixel ratio changes exactly when its widths come from the DOM (emoji, a style Canvas cannot measure, or a match), and is told of a changed need only when it changed.",
     authority: "README.md (modes, highlights, first paint), the batched DOM measurement invariant, and the contracts of `liftClip` and `MeasureJob.resolutionNeedChanged` in src/scheduler.ts.",
     limits:
-      "Uses a fake font in happy-dom; browser shaping is checked by verify:browser. Where a highlight makes a longer cut narrower, the search may stop at a shorter one.",
+      "Uses a fake font in happy-dom; browser shaping is checked by verify:browser. Where a highlight makes a longer cut narrower, the search may stop at a shorter one. The driver commits a cell's pending render before the cell's next update, and every pending render before a resize or a font change, as React does. The driver replicates the component's clip and subscribe effects (the shrink and font clip, the lift after a render, following the resolution need), so a fault in src/text-truncate.tsx itself does not show here.",
   },
   histories: {
     arbitrary: fc.record({
@@ -720,6 +785,7 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
           ],
         }),
       },
+      ...PENDING_RENDER_HISTORIES,
       {
         // The match comes and goes, then the style, each alone, in both modes.
         name: "the DOM is needed, then not",
@@ -756,9 +822,9 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
       const broken = brokenLaw(cell, at, glow);
       if (broken) return violation("result", broken.detail, broken.law);
     }
-    for (const { id, owed: owedClip, clipped } of clips) {
-      if (owedClip && !clipped) return violation("result", `cell ${id} paints a string it has no room for, unclipped`, "clipped until measured");
-      if (!owedClip && clipped) return violation("result", `cell ${id} settled or left, still clipped`, "clip lifted");
+    for (const { id, owed: owedClip, overflow } of clips) {
+      if (owedClip && overflow !== "hidden") return violation("result", `cell ${id} paints a string it has no room for, unclipped`, "clipped until measured");
+      if (!owedClip && overflow !== "") return violation("result", `cell ${id} settled or left with overflow "${overflow}"`, "clip lifted");
     }
     if (idleWrites > 0) return violation("result", `${idleWrites} overflow writes that changed nothing`, "no idle overflow write");
     for (const { cell, listens } of listening) {

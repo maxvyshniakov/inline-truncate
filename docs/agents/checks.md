@@ -27,6 +27,7 @@
 - Gaps: `slotfather run -n 1 -- bunx oracle-gaps --package . --config vitest.oracles.config.ts --source src/<file>.ts`
   (omit `--source` for a full sweep; `0.0.11+` shares `~/.cache/oracle-gaps/store` across worktrees, reports `uncovered`,
   and supports `oracle-gaps start` / `watch` / `stop`).
+- Known gaps in `src/scheduler.ts`: `measureJobImmediate` and `cancelIdleFrame` (inline-truncate#18).
 
 ## Heavy checks
 - `bun run verify`, `bun run verify:browser`, and the pre-push hook take one slotfather slot themselves (`scripts/run-leased.mjs`
