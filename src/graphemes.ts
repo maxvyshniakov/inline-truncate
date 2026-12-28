@@ -58,15 +58,11 @@ export function indexTextGraphemes(text: string): IndexedText {
 }
 
 export function slicePrefix(indexed: IndexedText, count: number): string {
-  if (count <= 0) return "";
-  if (count >= indexed.length) return indexed.text;
-  return indexed.text.slice(0, indexed.offsets ? indexed.offsets[count] : count);
+  return indexed.text.slice(0, prefixEndOffset(indexed, count));
 }
 
 export function sliceSuffix(indexed: IndexedText, count: number): string {
-  if (count <= 0) return "";
-  if (count >= indexed.length) return indexed.text;
-  return indexed.text.slice(indexed.offsets ? indexed.offsets[indexed.length - count] : indexed.length - count);
+  return indexed.text.slice(suffixStartOffset(indexed, count));
 }
 
 /** UTF-16 offset where `slicePrefix(indexed, count)` ends. */

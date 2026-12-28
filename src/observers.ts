@@ -3,7 +3,7 @@
 // listeners across hundreds of virtualized rows creates unnecessary churn.
 // Share one listener pair per FontFaceSet and one pending `ready` promise.
 let boundFontSet: FontFaceSet | undefined;
-let pendingFontsPromise: Promise<unknown> | null | undefined;
+let pendingFontsPromise: Promise<unknown> | undefined;
 const fontSubscribers = new Set<() => void>();
 
 function notifyFontSubscribers() {
@@ -65,8 +65,7 @@ export function observeResize(element: Element, onResize: () => void): () => voi
         return;
       }
       for (let i = 0; i < entries.length; i++) {
-        const cb = observedElements.get(entries[i].target);
-        if (cb) cb();
+        observedElements.get(entries[i].target)?.();
       }
     });
     for (const el of observedElements.keys()) sharedRo.observe(el);

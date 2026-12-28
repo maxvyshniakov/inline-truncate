@@ -16,6 +16,7 @@ import {
   flushPrePaint,
   fullTextState,
   invalidateMeasurements,
+  liftClip,
   measureJobImmediate,
   scheduleJob,
   type MeasureJob,
@@ -203,7 +204,7 @@ export const TextTruncate = React.memo(function TextTruncate({
     const syncResolutionNeed = () => {
       const needsResolution = job.emojiText || job.lastNeedsDOM || job.lastHasMatch;
       if (needsResolution && !unsubscribeResolution) {
-        const win = element.ownerDocument.defaultView ?? (typeof window === "undefined" ? undefined : window);
+        const win = element.ownerDocument.defaultView ?? window;
         unsubscribeResolution = subscribeResolutionChange(win, onResolutionChanged);
       } else if (!needsResolution && unsubscribeResolution) {
         unbindResolution();
@@ -224,10 +225,7 @@ export const TextTruncate = React.memo(function TextTruncate({
         query: job.query,
         startEllipsis: job.startEllipsis,
       };
-      if (job.clipOverride) {
-        element.style.overflow = "";
-        job.clipOverride = false;
-      }
+      liftClip(job);
       cancelJob(job);
       unobserve();
       unsubscribe();
@@ -243,10 +241,7 @@ export const TextTruncate = React.memo(function TextTruncate({
     if (!entry) return;
     const { job } = entry;
     job.renderedWidth = truncation.measured ? truncation.measuredWidth : undefined;
-    if (job.clipOverride && truncation.measured && fitsRenderedWidth(job)) {
-      job.element.style.overflow = "";
-      job.clipOverride = false;
-    }
+    if (job.clipOverride && truncation.measured && fitsRenderedWidth(job)) liftClip(job);
     flushPrePaint(job);
   }, [truncation]);
 
@@ -297,13 +292,7 @@ export const TextTruncate = React.memo(function TextTruncate({
       // inside useLayoutEffect on fresh mount (and when resuming without a held
       // cut) so truncation commits before first paint instead of flashing one
       // frame of hard-clipped full text.
-      if (mode === "middle" && !holdingCut) {
-        if (!measureJobImmediate(job)) {
-          scheduleJob(job);
-        }
-      } else {
-        scheduleJob(job);
-      }
+      if (mode !== "middle" || holdingCut || !measureJobImmediate(job)) scheduleJob(job);
       return undefined;
     }
 
@@ -338,13 +327,8 @@ export const TextTruncate = React.memo(function TextTruncate({
     }
     if (textChanged || (queryChanged && !query?.trim())) syncResolutionNeed();
 
-    if (mode === "middle" && (textChanged || queryChanged || ellipsisChanged)) {
-      if (!measureJobImmediate(job)) {
-        scheduleJob(job);
-      }
-    } else {
-      scheduleJob(job);
-    }
+    const settlesNow = mode === "middle" && (textChanged || queryChanged || ellipsisChanged);
+    if (!settlesNow || !measureJobImmediate(job)) scheduleJob(job);
     return undefined;
   }, [className, mode, query, resolvedStrategy, startEllipsis, text]);
 

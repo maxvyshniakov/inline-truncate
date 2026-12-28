@@ -20,12 +20,6 @@ export interface MatchRange {
   end: number;
 }
 
-// In ASCII without CR (NON_ASCII_OR_CR, graphemes.ts), lowercasing keeps every
-// length and every index is a grapheme boundary, so matches need no mapping.
-
-// Lowercases code point by code point and records, for every index of the
-// lowercase string that starts a code point's lowercase form, the original
-// index it came from (-1 inside a form that grew, as İ -> i + U+0307).
 // One code point's lowercase form for matching. Σ lowercases to ς at the
 // end of a word and σ elsewhere, so both sigmas match as one letter; ς and σ
 // are one code unit each, so offsets stay exact.
@@ -34,6 +28,9 @@ function lowercaseForMatch(codePoint: string) {
   return form === "ς" ? "σ" : form;
 }
 
+// Lowercases code point by code point and records, for every index of the
+// lowercase string that starts a code point's lowercase form, the original
+// index it came from (-1 inside a form that grew, as İ -> i + U+0307).
 function lowercaseWithOrigins(text: string) {
   let lower = "";
   const origins: number[] = [];
@@ -67,6 +64,8 @@ export function findMatchRanges(text: string, query?: string): MatchRange[] {
   const trimmed = query?.trim() ?? "";
   if (!trimmed) return [];
   const ranges: MatchRange[] = [];
+  // In ASCII without CR (NON_ASCII_OR_CR, graphemes.ts), lowercasing keeps every
+  // length and every index is a grapheme boundary, so matches need no mapping.
   if (!NON_ASCII_OR_CR.test(text) && !NON_ASCII_OR_CR.test(trimmed)) {
     const normalizedText = text.toLowerCase();
     const normalizedQuery = trimmed.toLowerCase();

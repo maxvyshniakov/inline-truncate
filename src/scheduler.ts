@@ -110,6 +110,13 @@ export function fitsRenderedWidth(job: MeasureJob): boolean {
   return resolveExactContentWidth(clientWidth, computed, job.horizontalPadding, est) >= job.renderedWidth;
 }
 
+/** Removes the temporary inline clip a shrink or a font change put on the root. */
+export function liftClip(job: MeasureJob) {
+  if (!job.clipOverride) return;
+  job.element.style.overflow = "";
+  job.clipOverride = false;
+}
+
 // Keeps the previous state object when nothing changed, so React bails out of
 // the render as it did when the state was the visible string alone.
 function sameTruncation(a: TruncationState, b: TruncationState) {
@@ -126,10 +133,7 @@ function setTruncation(job: MeasureJob, next: TruncationState) {
   job.setTruncation((previous) => {
     if (sameTruncation(previous, next)) {
       job.renderedWidth = next.measured ? next.measuredWidth : undefined;
-      if (job.clipOverride && next.measured && fitsRenderedWidth(job)) {
-        job.element.style.overflow = "";
-        job.clipOverride = false;
-      }
+      if (job.clipOverride && next.measured && fitsRenderedWidth(job)) liftClip(job);
       return previous;
     }
     return next;
@@ -303,33 +307,7 @@ function isSameStyle(prev: StyleSnapshot, computed: CSSStyleDeclaration, lang: s
     && (prev.fontFamily !== "" || prev.font === computed.font);
 }
 
-function captureStyle(
-  target: StyleSnapshot | undefined,
-  computed: CSSStyleDeclaration,
-  lang: string,
-  dpr: number,
-): StyleSnapshot {
-  if (target) {
-    target.font = computed.font;
-    target.fontFamily = computed.fontFamily;
-    target.fontSize = computed.fontSize;
-    target.fontWeight = computed.fontWeight;
-    target.fontStyle = computed.fontStyle;
-    target.fontKerning = computed.fontKerning;
-    target.fontStretch = computed.fontStretch;
-    target.fontVariantCaps = computed.fontVariantCaps;
-    target.letterSpacing = computed.letterSpacing;
-    target.fontFeatureSettings = computed.fontFeatureSettings;
-    target.fontVariationSettings = computed.fontVariationSettings;
-    target.fontVariantNumeric = computed.fontVariantNumeric;
-    target.fontOpticalSizing = computed.fontOpticalSizing;
-    target.wordSpacing = computed.wordSpacing;
-    target.textTransform = computed.textTransform;
-    target.direction = computed.direction;
-    target.lang = lang;
-    target.dpr = dpr;
-    return target;
-  }
+function captureStyle(computed: CSSStyleDeclaration, lang: string, dpr: number): StyleSnapshot {
   return {
     font: computed.font,
     fontFamily: computed.fontFamily,
@@ -424,13 +402,11 @@ function readJobLayout(job: MeasureJob, flush: FlushContext): MeasureWorkItem | 
 
   const lang = resolveLang(element, flush);
   const dpr = element.ownerDocument.defaultView?.devicePixelRatio ?? flush.dpr;
-  let style: StyleSnapshot;
-  if (!job.lastStyle || !isSameStyle(job.lastStyle, computed, lang, dpr)) {
+  let style = job.lastStyle;
+  if (!style || !isSameStyle(style, computed, lang, dpr)) {
     invalidateMeasurements(job, "style");
-    style = captureStyle(job.lastStyle, computed, lang, dpr);
+    style = captureStyle(computed, lang, dpr);
     job.lastStyle = style;
-  } else {
-    style = job.lastStyle;
   }
 
   // RO may report only height changes, including our own cut, or a shrink
@@ -438,10 +414,7 @@ function readJobLayout(job: MeasureJob, flush: FlushContext): MeasureWorkItem | 
   // live typography first; lift any temporary shrink clip if the rendered
   // string fits again.
   if (job.completedWidth === width) {
-    if (job.clipOverride && (job.renderedWidth === undefined || width >= job.renderedWidth)) {
-      element.style.overflow = "";
-      job.clipOverride = false;
-    }
+    if (job.renderedWidth === undefined || width >= job.renderedWidth) liftClip(job);
     return null;
   }
   return { job, width, computed, style };
@@ -452,22 +425,21 @@ function getSharedCanvasMeasure(
   style: StyleSnapshot,
   flush: FlushContext,
 ) {
-  let sharedCanvasMeasure: ((value: string) => number) | undefined;
-  let flushWidthMap: Map<string, number> | undefined;
-  if (flush.canvasMeasurers && flush.canvasWidths) {
-    const key = canvasStyleKey(style);
-    sharedCanvasMeasure = flush.canvasMeasurers.get(key);
-    if (!sharedCanvasMeasure) {
-      sharedCanvasMeasure = createCanvasMeasurerFromStyle(computed, style);
-      flush.canvasMeasurers.set(key, sharedCanvasMeasure);
-    }
-    flushWidthMap = flush.canvasWidths.get(key);
-    if (!flushWidthMap) {
-      flushWidthMap = new Map();
-      flush.canvasWidths.set(key, flushWidthMap);
-    }
+  const { canvasMeasurers, canvasWidths } = flush;
+  if (!canvasMeasurers || !canvasWidths) {
+    return { canvasMeasure: createCanvasMeasurerFromStyle(computed, style), flushWidthMap: undefined };
   }
-  const canvasMeasure = sharedCanvasMeasure ?? createCanvasMeasurerFromStyle(computed, style);
+  const key = canvasStyleKey(style);
+  let canvasMeasure = canvasMeasurers.get(key);
+  if (!canvasMeasure) {
+    canvasMeasure = createCanvasMeasurerFromStyle(computed, style);
+    canvasMeasurers.set(key, canvasMeasure);
+  }
+  let flushWidthMap = canvasWidths.get(key);
+  if (!flushWidthMap) {
+    flushWidthMap = new Map();
+    canvasWidths.set(key, flushWidthMap);
+  }
   return { canvasMeasure, flushWidthMap };
 }
 
@@ -514,13 +486,40 @@ function commitJobResult(
   });
 }
 
+function setResolutionNeed(job: MeasureJob, needsDOM: boolean, hasMatch: boolean) {
+  if (job.lastNeedsDOM === needsDOM && job.lastHasMatch === hasMatch) return;
+  job.lastNeedsDOM = needsDOM;
+  job.lastHasMatch = hasMatch;
+  job.resolutionNeedChanged?.();
+}
+
+function jobMatchRanges(job: MeasureJob) {
+  return (job.matchRanges ??= findMatchRanges(job.text, job.query));
+}
+
+function jobIndexer(job: MeasureJob) {
+  return () => (job.indexedText ??= indexTextGraphemes(job.text));
+}
+
+function truncationSide(job: MeasureJob, style: StyleSnapshot): TruncationSide {
+  return job.mode === "middle"
+    ? "middle"
+    : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
+}
+
+/** The search over Canvas widths for one job; the caller picks the width budget. */
+function canvasSearch(job: MeasureJob, computed: CSSStyleDeclaration, style: StyleSnapshot, flush: FlushContext) {
+  const { canvasMeasure, flushWidthMap } = getSharedCanvasMeasure(computed, style, flush);
+  const measureText = makeCanvasMeasurer(job, canvasMeasure, flushWidthMap);
+  const mode = truncationSide(job, style);
+  const getIndexed = jobIndexer(job);
+  const select = (maxWidth: number) => truncatePrepared({ text: job.text, maxWidth, mode, measureText }, getIndexed);
+  return { measureText, select };
+}
+
 function commitZeroWidth(job: MeasureJob) {
   job.completedWidth = undefined;
-  if (job.lastNeedsDOM || job.lastHasMatch) {
-    job.lastNeedsDOM = false;
-    job.lastHasMatch = false;
-    job.resolutionNeedChanged?.();
-  }
+  setResolutionNeed(job, false, false);
   setTruncation(job, fullTextState(job.text));
 }
 
@@ -601,6 +600,15 @@ function attachRoots(roots: Map<Document, HTMLElement>, recordError: (err: unkno
   }
 }
 
+function rootFor(roots: Map<Document, HTMLElement>, doc: Document) {
+  let root = roots.get(doc);
+  if (!root) {
+    root = createInlineMeasurementRoot(doc);
+    roots.set(doc, root);
+  }
+  return root;
+}
+
 function flushDomItems(
   items: MeasureWorkItem[],
   useVerifiedCache: boolean,
@@ -614,25 +622,17 @@ function flushDomItems(
     const { job, width, computed, style } = item;
     if (!job.active || width <= 0 || !computed || !style) continue;
     try {
-      const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
-      const hasMatch = matchRanges.length > 0;
-      if (!useVerifiedCache && (!job.lastNeedsDOM || job.lastHasMatch !== hasMatch)) {
-        job.lastNeedsDOM = true;
-        job.lastHasMatch = hasMatch;
-        job.resolutionNeedChanged?.();
-      }
-      const side: TruncationSide = job.mode === "middle"
-        ? "middle"
-        : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
+      const matchRanges = jobMatchRanges(job);
+      if (!useVerifiedCache) setResolutionNeed(job, true, matchRanges.length > 0);
       entries.push({
         item,
-        side,
+        side: truncationSide(job, style),
         highlighted: !!job.query?.trim(),
         fitBudget: width + CSS_PX_EPSILON,
         config: createProbeConfig(job, computed, style, matchRanges),
         cache: useVerifiedCache ? job.verifiedWidths : job.widths,
         localWidths: new Map(),
-        getIndexed: () => (job.indexedText ??= indexTextGraphemes(job.text)),
+        getIndexed: jobIndexer(job),
         missing: null,
         probe: null,
         useVerifiedCache,
@@ -644,14 +644,6 @@ function flushDomItems(
   if (entries.length === 0) return;
 
   const roots = new Map<Document, HTMLElement>();
-  const getRoot = (doc: Document) => {
-    let root = roots.get(doc);
-    if (!root) {
-      root = createInlineMeasurementRoot(doc);
-      roots.set(doc, root);
-    }
-    return root;
-  };
 
   try {
     // Lockstep rounds: run truncatePrepared against cached widths; all items
@@ -713,7 +705,7 @@ function flushDomItems(
         const entry = nextActive[i]!;
         try {
           const missing = entry.missing!;
-          const root = getRoot(entry.item.job.element.ownerDocument);
+          const root = rootFor(roots, entry.item.job.element.ownerDocument);
           if (!entry.probe) {
             entry.probe = createStyledProbe(entry.config);
             root.append(entry.probe);
@@ -800,37 +792,23 @@ function flushBatch(batch: MeasureJob[]): void {
         continue;
       }
 
-      const needsDOM = needsDomMeasurement(style);
-      if (needsDOM) {
+      if (needsDomMeasurement(style)) {
         domItems.push(item);
         continue;
       }
 
-      const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
+      const matchRanges = jobMatchRanges(job);
       const hasMatch = matchRanges.length > 0;
-      if (job.lastNeedsDOM !== false || job.lastHasMatch !== hasMatch) {
-        job.lastNeedsDOM = false;
-        job.lastHasMatch = hasMatch;
-        job.resolutionNeedChanged?.();
-      }
+      setResolutionNeed(job, false, hasMatch);
 
-      const { canvasMeasure, flushWidthMap } = getSharedCanvasMeasure(computed, style, flush);
-      const measureText = makeCanvasMeasurer(job, canvasMeasure, flushWidthMap);
-      const side: TruncationSide = job.mode === "middle"
-        ? "middle"
-        : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
-      const getIndexed = () => (job.indexedText ??= indexTextGraphemes(job.text));
+      const { measureText, select } = canvasSearch(job, computed, style, flush);
       const fitBudget = width + CSS_PX_EPSILON;
-
+      const next = select(fitBudget);
       if (!job.emojiText && !hasMatch) {
-        const next = truncatePrepared({ text: job.text, maxWidth: fitBudget, mode: side, measureText }, getIndexed);
         commitJobResult(job, width, next, false);
         continue;
       }
 
-      const select = (budget: number) =>
-        truncatePrepared({ text: job.text, maxWidth: budget, mode: side, measureText }, getIndexed);
-      const next = select(fitBudget);
       const verifyMargin = FIT_MARGIN + matchRanges.length;
       if (next.cut === null && !job.emojiText && measureText(job.text) <= width - verifyMargin) {
         commitJobResult(job, width, next, true);
@@ -879,12 +857,7 @@ function flushBatch(batch: MeasureJob[]): void {
             if (entry.closeCall) {
               const fullKey = widthCacheKey(job.text, undefined, entry.highlighted);
               if (job.verifiedWidths.get(fullKey) === undefined) {
-                const doc = job.element.ownerDocument;
-                let root = roots.get(doc);
-                if (!root) {
-                  root = createInlineMeasurementRoot(doc);
-                  roots.set(doc, root);
-                }
+                const root = rootFor(roots, job.element.ownerDocument);
                 if (!entry.fullProbe) {
                   entry.fullProbe = createStyledProbe(entry.config);
                   root.append(entry.fullProbe);
@@ -896,12 +869,7 @@ function flushBatch(batch: MeasureJob[]): void {
 
             const nextKey = widthCacheKey(entry.next.text, entry.next.cut ?? undefined, entry.highlighted);
             if (job.verifiedWidths.get(nextKey) === undefined) {
-              const doc = job.element.ownerDocument;
-              let root = roots.get(doc);
-              if (!root) {
-                root = createInlineMeasurementRoot(doc);
-                roots.set(doc, root);
-              }
+              const root = rootFor(roots, job.element.ownerDocument);
               if (!entry.probe) {
                 entry.probe = createStyledProbe(entry.config);
                 root.append(entry.probe);
@@ -1039,20 +1007,21 @@ export function flushPrePaint(job: MeasureJob) {
   }
 }
 
-function cancelIdleFrame() {
-  if (pendingJobs.size > 0 || !batchScheduled) return;
+function clearScheduledFrame() {
   batchScheduled = false;
-  scheduledCancelFn?.call(window, batchRafId);
   batchRafId = 0;
   scheduledRafFn = null;
   scheduledCancelFn = null;
 }
 
+function cancelIdleFrame() {
+  if (pendingJobs.size > 0 || !batchScheduled) return;
+  scheduledCancelFn?.call(window, batchRafId);
+  clearScheduledFrame();
+}
+
 function flushJobs() {
-  batchScheduled = false;
-  batchRafId = 0;
-  scheduledRafFn = null;
-  scheduledCancelFn = null;
+  clearScheduledFrame();
   if (pendingJobs.size === 0) return;
 
   const batch = Array.from(pendingJobs);
@@ -1077,13 +1046,9 @@ export function measureJobImmediate(job: MeasureJob): boolean {
   }
 
   const needsDOM = needsDomMeasurement(style);
-  const matchRanges = (job.matchRanges ??= findMatchRanges(job.text, job.query));
+  const matchRanges = jobMatchRanges(job);
   const hasMatch = matchRanges.length > 0;
-  if (job.lastNeedsDOM !== needsDOM || job.lastHasMatch !== hasMatch) {
-    job.lastNeedsDOM = needsDOM;
-    job.lastHasMatch = hasMatch;
-    job.resolutionNeedChanged?.();
-  }
+  setResolutionNeed(job, needsDOM, hasMatch);
 
   // The batch settles before anyone sees this commit, so a provisional Canvas
   // cut here would only cost a render and dirty the layout the batch reads.
@@ -1092,16 +1057,8 @@ export function measureJobImmediate(job: MeasureJob): boolean {
     return false;
   }
 
-  const { canvasMeasure, flushWidthMap } = getSharedCanvasMeasure(computed, style, flush);
-  const measureText = makeCanvasMeasurer(job, canvasMeasure, flushWidthMap);
-  const side: TruncationSide = job.mode === "middle"
-    ? "middle"
-    : endModeSide(job.text, job.startEllipsis ? "rtl" : style.direction);
-  const getIndexed = () => (job.indexedText ??= indexTextGraphemes(job.text));
-  const fitBudget = width + CSS_PX_EPSILON;
-
-  const next = truncatePrepared({ text: job.text, maxWidth: fitBudget, mode: side, measureText }, getIndexed);
-  commitJobResult(job, width, next, false);
+  const { select } = canvasSearch(job, computed, style, flush);
+  commitJobResult(job, width, select(width + CSS_PX_EPSILON), false);
   return true;
 }
 
