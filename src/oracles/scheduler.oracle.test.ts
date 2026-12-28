@@ -384,6 +384,7 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
         // Hidden: it paints nothing, so whether a clip stays until it is shown is not promised.
         painted.delete(id);
         measuredFor.delete(id);
+        settled.push({ cell: toCell(cell.spec), shown: showing(id) });
         if (cell.getState().text === cell.spec.text) states.add("hidden-whole");
       }
       listening.push({ cell: toCell(cell.spec), listens: cell.listens() });
@@ -845,6 +846,18 @@ const SETTLING_FAULTS: Fault[] = [
     history: "hidden boxes are shown and hidden again",
     corrupt: ({ answers }) => ({ answers: flip(answers, (at) => at.answer === answer, (at) => ({ ...at, answer: !answer })) }),
   })),
+  {
+    name: "a scheduler that says the DOM verified a hidden cell",
+    law: "whole text",
+    history: "hidden boxes are shown and hidden again",
+    corrupt: ({ settled }) => ({ settled: flip(settled, ({ cell }) => cell.width <= 0, (at) => ({ ...at, shown: { ...at.shown, verified: true } })) }),
+  },
+  {
+    name: "a scheduler that keeps a hidden cell listening for its style",
+    law: "listens when the DOM measures",
+    history: "hidden boxes are shown and hidden again",
+    corrupt: ({ listening }) => ({ listening: flip(listening, ({ cell }) => cell.width <= 0 && cell.dom, (at) => ({ ...at, listens: true })) }),
+  },
   {
     name: "a scheduler that throws",
     law: "never throws",
