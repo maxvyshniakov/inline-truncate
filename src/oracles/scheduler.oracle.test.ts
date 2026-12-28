@@ -97,7 +97,6 @@ interface Frames {
 /** What asking for the cut of a cell that left did. */
 interface Late {
   id: number;
-  answer: unknown;
   rendered: boolean;
   /** Frames and microtasks it queued. */
   queued: number;
@@ -399,11 +398,11 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
       cell.el.remove();
       for (const map of [owing, painted, measuredFor, waits, queued, live]) map.delete(cell.spec.id);
       const before = { state: cell.getState(), queued: pendingFrames() + pendingMicrotasks() };
-      const answer: unknown = measureJobImmediate(cell.job);
+      // Its answer is free: a caller that hears false calls scheduleJob, which must do nothing either.
+      measureJobImmediate(cell.job);
       scheduleJob(cell.job);
       late.push({
         id: cell.spec.id,
-        answer,
         rendered: cell.getState() !== before.state,
         queued: pendingFrames() + pendingMicrotasks() - before.queued,
       });
@@ -882,7 +881,7 @@ const SETTLING_FAULTS: Fault[] = [
     history: "cells come and go while a frame is pending",
     corrupt: ({ frames }) => ({ frames: flip(frames, ({ waits }) => waits.includes("owed"), (at) => ({ ...at, pending: 2 })) }),
   },
-  ...([{ answer: false }, { rendered: true }, { queued: 1 }] satisfies Array<Partial<Late>>).map((change): Fault => ({
+  ...([{ rendered: true }, { queued: 1 }] satisfies Array<Partial<Late>>).map((change): Fault => ({
     name: `a scheduler that works for a cell that left: ${Object.keys(change)[0]}`,
     law: "leaves a cell that left alone",
     history: "cells come and go while a frame is pending",
@@ -907,7 +906,7 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
   ],
   law: {
     statement:
-      "After any order of mount, update, query change, resize, font change and unmount, every surviving cell shows the whole text when it fits and otherwise a cut that fits, misses no longer one that surely fits, and says truthfully whether the DOM verified it. A middle-mode cell that mounted or changed shows it at the next commit, before any frame. The cuts are those of measuring each cell alone, and no probe root is left in the document. A cell whose string was cut for a wider box, or before the fonts changed, is clipped at every commit until it is measured again; a settled cell and one that left are not, and nothing else writes its overflow. A settled cell listens for device pixel ratio changes exactly when its widths come from the DOM (emoji, a style Canvas cannot measure, or a match), and is told of a changed need only when it changed. A hidden cell (no width) shows its whole text, unverified, until a frame finds it shown. An immediate measurement never throws and answers true exactly when the cell has its cut at once: Canvas measures it, or it was already cut for this box. After every commit one frame is pending while a cell waits for it, and none when no cell does. A cell that left answers true, renders nothing and queues nothing.",
+      "After any order of mount, update, query change, resize, font change and unmount, every surviving cell shows the whole text when it fits and otherwise a cut that fits, misses no longer one that surely fits, and says truthfully whether the DOM verified it. A middle-mode cell that mounted or changed shows it at the next commit, before any frame. The cuts are those of measuring each cell alone, and no probe root is left in the document. A cell whose string was cut for a wider box, or before the fonts changed, is clipped at every commit until it is measured again; a settled cell and one that left are not, and nothing else writes its overflow. A settled cell listens for device pixel ratio changes exactly when its widths come from the DOM (emoji, a style Canvas cannot measure, or a match), and is told of a changed need only when it changed. A hidden cell (no width) shows its whole text, unverified, until a frame finds it shown. An immediate measurement never throws and, for a mounted cell, answers true exactly when the cell has its cut at once: Canvas measures it, or it was already cut for this box. After every commit one frame is pending while a cell waits for it, and none when no cell does. A cell that left renders nothing and queues nothing.",
     authority: "README.md (modes, highlights, first paint, zero width), the batched DOM measurement invariant, and the contracts of `liftClip`, `measureJobImmediate` and `MeasureJob.resolutionNeedChanged` in src/scheduler.ts.",
     limits:
       "Uses a fake font in happy-dom; browser shaping is checked by verify:browser. Where a highlight makes a longer cut narrower, the search may stop at a shorter one. The driver commits a cell's pending render before the cell's next update, and every pending render before a resize or a font change, as React does. The driver replicates the component's clip and subscribe effects (the shrink and font clip, the lift after a render, following the resolution need), so a fault in src/text-truncate.tsx itself does not show here. When a cell settles another way after it asked for a frame, whether that frame stays pending is not judged. Cancelling assumes the browser has `cancelAnimationFrame`.",
@@ -1070,8 +1069,8 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
     for (const { waits, pending } of frames) {
       if (!framesAllowed(waits).includes(pending)) return violation("result", `${pending} frames pending for cells that wait: [${waits}]`, "one frame while a cell waits");
     }
-    for (const { id, answer, rendered, queued } of late) {
-      if (answer !== true || rendered || queued !== 0) return violation("result", `cell ${id} left, then: answered ${answer}, rendered ${rendered}, queued ${queued}`, "leaves a cell that left alone");
+    for (const { id, rendered, queued } of late) {
+      if (rendered || queued !== 0) return violation("result", `cell ${id} left, then: rendered ${rendered}, queued ${queued}`, "leaves a cell that left alone");
     }
     if (idleNotices > 0) return violation("result", `${idleNotices} notices of an unchanged need`, "told only of a changed need");
     return differs("result", "same cut as alone", shown, alone) ?? pass;

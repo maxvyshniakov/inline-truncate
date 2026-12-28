@@ -32,6 +32,8 @@
 - Mutants in `src/scheduler.ts` that change nothing, so no law can reject them:
   - `measureJobImmediate`, `width <= 0 || !computed || !style` (`<=` to `<`, either `||` to `&&`): `readJobLayout` returns
     width 0 exactly when it returns no computed style and no snapshot. The checks repeat each other for the type checker.
+  - `measureJobImmediate`, the answer for an inactive job (`true` to `false`): a caller that hears `false` calls
+    `scheduleJob`, which returns for an inactive job.
   - `cancelIdleFrame` and `scheduleJob`, `scheduledCancelFn?.call` to `.call`: it is null only while no frame is scheduled,
     and neither gets there then. Every supported browser has `cancelAnimationFrame`.
 
