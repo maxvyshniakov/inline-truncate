@@ -51,6 +51,22 @@ export function drawnWidth(cell: Cell, cut: Shown["cut"], glow: number): number 
   return length * (CHARACTER + (dom ? DOM_STYLE : 0)) + lit * glow + (isolated ? ISOLATION : 0);
 }
 
+/** What is on screen: the box width the string was cut for, and whether the fonts changed since. */
+export interface Painted {
+  fitted: number;
+  stale: boolean;
+}
+
+/** A string cut for a wider box, or in fonts that are gone, may paint past its box: it owes a clip. */
+export function owesClip({ fitted, stale }: Painted, width: number): boolean {
+  return stale || width < fitted;
+}
+
+/** Widths read from the DOM follow the device pixel ratio: emoji, a style Canvas cannot measure, or a match. */
+export function followsResolution({ text, query, dom }: Cell): boolean {
+  return EMOJI.test(text) || dom || matchCount(text, query) > 0;
+}
+
 export interface Broken {
   law: "whole text" | "a real cut" | "fits" | "longest" | "verified";
   detail: string;

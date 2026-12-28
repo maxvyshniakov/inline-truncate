@@ -4,16 +4,29 @@ import fc from "fast-check";
 import { hasEmoji } from "../measurement.js";
 import {
   cancelJob,
+  fitsRenderedWidth,
   flushPrePaint,
   fullTextState,
   invalidateMeasurements,
+  liftClip,
   measureJobImmediate,
   scheduleJob,
   type MeasureJob,
   type TruncationState,
 } from "../scheduler.js";
 import { BoundedWidthCache, type TextTruncateMode } from "../truncation.js";
-import { brokenLaw, CHARACTER, DOM_STYLE, ISOLATION, type Broken, type Cell, type Shown } from "./scheduler-model.js";
+import {
+  brokenLaw,
+  CHARACTER,
+  DOM_STYLE,
+  followsResolution,
+  ISOLATION,
+  owesClip,
+  type Broken,
+  type Cell,
+  type Painted,
+  type Shown,
+} from "./scheduler-model.js";
 
 type CellKind = "plain" | "highlight" | "emoji" | "dom" | "dom-highlight";
 
@@ -33,6 +46,8 @@ type Op =
   | { type: "requery"; id: number; query: string | undefined }
   | { type: "resize"; id: number; width: number }
   | { type: "unmount"; id: number }
+  /** The document's fonts change: every cell clips and measures again in the next frame. */
+  | { type: "fonts" }
   /** React commits: a component whose state changed renders and runs its layout effect. */
   | { type: "commit" }
   /** The next frame, after a commit. */
@@ -50,9 +65,28 @@ interface Settled {
   shown: Shown;
 }
 
+/** A cell the browser paints, or one that left: is the temporary clip on its root, and is it owed? */
+interface Clip {
+  id: number;
+  owed: boolean;
+  clipped: boolean;
+}
+
+/** A settled cell, and whether it listens for device pixel ratio changes. */
+interface Listening {
+  cell: Cell;
+  listens: boolean;
+}
+
 interface Run {
   shown: Shown[];
   settled: Settled[];
+  clips: Clip[];
+  listening: Listening[];
+  /** Overflow writes that neither put nor lifted a clip. */
+  idleWrites: number;
+  /** `resolutionNeedChanged` calls with the need unchanged. */
+  idleNotices: number;
   strayProbes: number;
   states: string[];
 }
@@ -155,17 +189,46 @@ function withStubbedEnvironment<T>(glow: number, fn: (environment: Environment) 
   }
 }
 
-function createJobForSpec(
-  spec: CellSpec,
-  host: HTMLElement,
-  setElWidth: (el: HTMLElement, w: number) => void,
-  onStateChange: () => void,
-): { job: MeasureJob; el: HTMLElement; getState: () => TruncationState } {
+interface LiveCell {
+  spec: CellSpec;
+  job: MeasureJob;
+  el: HTMLElement;
+  getState: () => TruncationState;
+  /** The component's layout effect after a render. */
+  layoutEffect: () => void;
+  clip: () => void;
+  isClipped: () => boolean;
+  /** Subscribes or unsubscribes, as the component does when the need may have changed. */
+  syncResolutionNeed: () => void;
+  listens: () => boolean;
+}
+
+interface Hooks {
+  setElWidth: (el: HTMLElement, w: number) => void;
+  onStateChange: (cell: LiveCell) => void;
+  onIdleWrite: () => void;
+  onIdleNotice: () => void;
+}
+
+function createCell(spec: CellSpec, host: HTMLElement, hooks: Hooks): LiveCell {
   const el = document.createElement("span");
   applyKindStyle(el, spec.kind);
   host.appendChild(el);
-  setElWidth(el, spec.width);
+  hooks.setElWidth(el, spec.width);
+  const style = el.style;
+  Object.defineProperty(el, "style", {
+    value: new Proxy(style, {
+      get: (target, key) => Reflect.get(target, key, target),
+      set: (target, key, value) => {
+        if (key === "overflow" && target.overflow === value) hooks.onIdleWrite();
+        return Reflect.set(target, key, value, target);
+      },
+    }),
+  });
   let state = fullTextState(spec.text);
+  let listens = false;
+  let known = "";
+  const need = () => `${job.lastNeedsDOM}:${job.lastHasMatch}`;
   const job: MeasureJob = {
     active: true,
     initialized: true,
@@ -189,11 +252,38 @@ function createJobForSpec(
     verifiedWidths: new BoundedWidthCache(),
     setTruncation: (updater) => {
       const next = typeof updater === "function" ? updater(state) : updater;
-      if (next !== state) onStateChange();
+      if (next !== state) hooks.onStateChange(cell);
       state = next;
     },
+    resolutionNeedChanged: () => {
+      if (need() === known) hooks.onIdleNotice();
+      cell.syncResolutionNeed();
+    },
   };
-  return { job, el, getState: () => state };
+  const cell: LiveCell = {
+    spec: { ...spec },
+    job,
+    el,
+    getState: () => state,
+    layoutEffect: () => {
+      job.renderedWidth = state.measured ? state.measuredWidth : undefined;
+      if (job.clipOverride && state.measured && fitsRenderedWidth(job)) liftClip(job);
+      flushPrePaint(job);
+    },
+    clip: () => {
+      if (job.clipOverride) return;
+      el.style.overflow = "hidden";
+      job.clipOverride = true;
+    },
+    isClipped: () => style.overflow === "hidden",
+    syncResolutionNeed: () => {
+      known = need();
+      listens = job.emojiText || job.lastNeedsDOM || job.lastHasMatch;
+    },
+    listens: () => listens,
+  };
+  cell.syncResolutionNeed();
+  return cell;
 }
 
 function toCell({ kind, ...rest }: CellSpec): Cell {
@@ -205,30 +295,82 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
     const host = document.createElement("div");
     host.id = "oracle-host";
     document.body.appendChild(host);
-    const live = new Map<number, { spec: CellSpec; job: MeasureJob; el: HTMLElement; getState: () => TruncationState }>();
+    const live = new Map<number, LiveCell>();
     const states = new Set<string>();
     const settled: Settled[] = [];
-    const rendering = new Set<MeasureJob>();
+    const clips: Clip[] = [];
+    const listening: Listening[] = [];
+    let idleWrites = 0;
+    let idleNotices = 0;
+    const rendering = new Set<LiveCell>();
     // Middle-mode cells that mounted or changed: they owe their cut at the next commit.
     const owing = new Set<number>();
+    // What each cell has on screen, where the operations alone tell it.
+    const painted = new Map<number, Painted>();
+    const hooks: Hooks = {
+      setElWidth,
+      onStateChange: (cell) => rendering.add(cell),
+      onIdleWrite: () => (idleWrites += 1),
+      onIdleNotice: () => (idleNotices += 1),
+    };
     const showing = (id: number): Shown => {
       const { text, cut, verified } = live.get(id)!.getState();
       return { id, text, cut, verified };
     };
+    // A cell that owes its cut now waits for the frame instead: whether the
+    // next commit already shows a cut for this box is not promised.
+    const defer = (id: number) => {
+      if (owing.delete(id)) painted.delete(id);
+    };
+    const settle = (id: number) => {
+      const cell = live.get(id)!;
+      painted.set(id, { fitted: cell.spec.width, stale: false });
+      clips.push({ id, owed: false, clipped: cell.isClipped() });
+      listening.push({ cell: toCell(cell.spec), listens: cell.listens() });
+      states.add(cell.listens() ? "follows-resolution" : "ignores-resolution");
+    };
+    const release = (cell: LiveCell) => {
+      cell.job.active = false;
+      if (cell.isClipped()) states.add("left-while-clipped");
+      liftClip(cell.job);
+      clips.push({ id: cell.spec.id, owed: false, clipped: cell.isClipped() });
+      cancelJob(cell.job);
+      cell.el.remove();
+      owing.delete(cell.spec.id);
+      painted.delete(cell.spec.id);
+      live.delete(cell.spec.id);
+    };
     const commit = () => {
       while (rendering.size > 0) {
-        const jobs = [...rendering];
+        const cells = [...rendering];
         rendering.clear();
-        for (const job of jobs) if (job.active) flushPrePaint(job);
+        for (const cell of cells) if (cell.job.active) cell.layoutEffect();
       }
       drainMicrotasks();
-      for (const id of owing) settled.push({ cell: toCell(live.get(id)!.spec), shown: showing(id) });
+      for (const id of owing) {
+        settled.push({ cell: toCell(live.get(id)!.spec), shown: showing(id) });
+        settle(id);
+      }
       if (owing.size > 1) states.add("settled-together");
       owing.clear();
+      for (const [id, screen] of painted) {
+        const cell = live.get(id)!;
+        if (!owesClip(screen, cell.spec.width)) continue;
+        clips.push({ id, owed: true, clipped: cell.isClipped() });
+        if (cell.isClipped()) states.add(screen.stale ? "clipped-for-fonts" : "clipped-for-width");
+      }
     };
-    const measure = ({ job, spec }: { job: MeasureJob; spec: CellSpec }) => {
+    const frame = () => {
+      commit();
+      flushRaf();
+      // The frame measured every cell at its present width, so the commit after it owes no clip.
+      painted.clear();
+      commit();
+      for (const id of live.keys()) settle(id);
+    };
+    const measure = ({ job, spec }: LiveCell) => {
       if (spec.mode !== "middle") {
-        owing.delete(spec.id);
+        defer(spec.id);
         scheduleJob(job);
         return;
       }
@@ -240,13 +382,8 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
       for (const op of ops) {
         if (op.type === "mount") {
           const existing = live.get(op.spec.id);
-          if (existing) {
-            existing.job.active = false;
-            cancelJob(existing.job);
-            existing.el.remove();
-          }
-          const created = createJobForSpec(op.spec, host, setElWidth, () => rendering.add(created.job));
-          live.set(op.spec.id, { spec: { ...op.spec }, ...created });
+          if (existing) release(existing);
+          live.set(op.spec.id, createCell(op.spec, host, hooks));
           if (live.size >= 2) states.add("batched");
           if (op.spec.kind === "dom" || op.spec.kind === "dom-highlight") states.add("dom-measured");
           if (op.spec.query) states.add("highlighted");
@@ -276,6 +413,7 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
             invalidateMeasurements(entry.job, "query");
           }
           entry.spec = { ...prev, text: op.text, query: op.query, mode: op.mode, startEllipsis: op.startEllipsis, kind: op.kind };
+          if (prev.text !== op.text || (prev.query !== op.query && !op.query)) entry.syncResolutionNeed();
           measure(entry);
         } else if (op.type === "requery") {
           const entry = live.get(op.id);
@@ -285,36 +423,40 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
           entry.job.query = op.query;
           if (!op.query) entry.job.lastHasMatch = false;
           invalidateMeasurements(entry.job, "query");
+          if (!op.query) entry.syncResolutionNeed();
           measure(entry);
         } else if (op.type === "resize") {
           const entry = live.get(op.id);
           if (!entry) continue;
           states.add("resized");
           // The resize observer settles a new width in the next frame.
-          owing.delete(op.id);
+          defer(op.id);
           entry.spec.width = op.width;
           setElWidth(entry.el, op.width);
+          if (op.width < (entry.job.renderedWidth ?? entry.job.completedWidth ?? 0)) entry.clip();
           scheduleJob(entry.job);
         } else if (op.type === "unmount") {
           const entry = live.get(op.id);
           if (!entry) continue;
           states.add("unmounted");
-          entry.job.active = false;
-          cancelJob(entry.job);
-          entry.el.remove();
-          owing.delete(op.id);
-          live.delete(op.id);
+          release(entry);
+        } else if (op.type === "fonts") {
+          // The browser reports loaded fonts in a task of its own, after React committed.
+          commit();
+          for (const [id, entry] of live) {
+            entry.clip();
+            invalidateMeasurements(entry.job, "style");
+            scheduleJob(entry.job, true);
+            const screen = painted.get(id);
+            if (screen) screen.stale = true;
+          }
+        } else if (op.type === "flush") {
+          frame();
         } else {
           commit();
-          if (op.type === "flush") {
-            flushRaf();
-            commit();
-          }
         }
       }
-      commit();
-      flushRaf();
-      commit();
+      frame();
 
       const strayProbes = [...document.body.children].filter((el) => el !== host).length;
       const ids = [...live.keys()].sort((a, b) => a - b);
@@ -325,7 +467,7 @@ function runHistory({ ops, glow }: SchedulerHistory): Run {
         entry.job.active = false;
         cancelJob(entry.job);
       }
-      return { shown, settled, strayProbes, states: [...states] };
+      return { shown, settled, clips, listening, idleWrites, idleNotices, strayProbes, states: [...states] };
     } finally {
       host.remove();
     }
@@ -398,6 +540,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   fc.record({
     type: fc.constant("flush" as const),
   }),
+  fc.record({ type: fc.constant("fonts" as const) }),
 );
 
 const LAWS = {
@@ -412,8 +555,49 @@ const LAWS = {
   verified: (shown: Shown) => ({ ...shown, verified: !shown.verified }),
 } satisfies Partial<Record<Broken["law"], (shown: Shown) => Shown>>;
 
+type Result = Run & { alone: Shown[] };
+
+const flip = <T,>(items: T[], picked: (item: T) => boolean, change: (item: T) => T): T[] => {
+  const at = items.findIndex(picked);
+  return items.map((item, index) => (index === at ? change(item) : item));
+};
+
+/** A wrong answer for each law of the clip and of the resolution need, with the history that shows it. */
+const CLIP_AND_NEED_FAULTS: Array<{ name: string; law: string; history: string; corrupt: (result: Result) => Partial<Run> }> = [
+  {
+    name: "a scheduler that lifts the clip of a narrowed box before it measured",
+    law: "clipped until measured",
+    history: "boxes narrow and fonts change",
+    corrupt: ({ clips }) => ({ clips: flip(clips, ({ owed }) => owed, (clip) => ({ ...clip, clipped: false })) }),
+  },
+  {
+    name: "a scheduler that leaves the clip on a settled cell",
+    law: "clip lifted",
+    history: "boxes narrow and fonts change",
+    corrupt: ({ clips }) => ({ clips: flip(clips, ({ owed }) => !owed, (clip) => ({ ...clip, clipped: true })) }),
+  },
+  {
+    name: "a scheduler that lifts a clip that is not there",
+    law: "no idle overflow write",
+    history: "boxes narrow and fonts change",
+    corrupt: () => ({ idleWrites: 1 }),
+  },
+  ...[true, false].map((listens) => ({
+    name: listens ? "a scheduler that never reports that the DOM is needed" : "a scheduler that never reports that the DOM is not needed",
+    law: "listens when the DOM measures",
+    history: "the DOM is needed, then not",
+    corrupt: ({ listening }: Result) => ({ listening: flip(listening, (at) => at.listens === listens, (at) => ({ ...at, listens: !listens })) }),
+  })),
+  {
+    name: "a scheduler that reports an unchanged need",
+    law: "told only of a changed need",
+    history: "the DOM is needed, then not",
+    corrupt: () => ({ idleNotices: 1 }),
+  },
+];
+
 const resultOf = (trace: ReadonlyArray<{ checkpoint: string; value: unknown }>) =>
-  trace.find(({ checkpoint }) => checkpoint === "result")!.value as Run & { alone: Shown[] };
+  trace.find(({ checkpoint }) => checkpoint === "result")!.value as Result;
 
 oracleProperty<SchedulerHistory, CellSpec[]>({
   id: "scheduler-batch-equivalence",
@@ -423,20 +607,22 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
     "src/scheduler.ts#measureJobImmediate",
     "src/scheduler.ts#flushPrePaint",
     "src/scheduler.ts#invalidateMeasurements",
+    "src/scheduler.ts#liftClip",
+    "src/scheduler.ts#setResolutionNeed",
   ],
   law: {
     statement:
-      "After any order of mount, update, query change, resize and unmount, every surviving cell shows the whole text when it fits and otherwise a cut that fits, misses no longer one that surely fits, and says truthfully whether the DOM verified it. A middle-mode cell that mounted or changed shows it at the next commit, before any frame. The cuts are those of measuring each cell alone, and no probe root is left in the document.",
-    authority: "README.md (modes, highlights, first paint) and the batched DOM measurement invariant.",
+      "After any order of mount, update, query change, resize, font change and unmount, every surviving cell shows the whole text when it fits and otherwise a cut that fits, misses no longer one that surely fits, and says truthfully whether the DOM verified it. A middle-mode cell that mounted or changed shows it at the next commit, before any frame. The cuts are those of measuring each cell alone, and no probe root is left in the document. A cell whose string was cut for a wider box, or before the fonts changed, is clipped at every commit until it is measured again; a settled cell and one that left are not, and nothing else writes its overflow. A settled cell listens for device pixel ratio changes exactly when its widths come from the DOM (emoji, a style Canvas cannot measure, or a match), and is told of a changed need only when it changed.",
+    authority: "README.md (modes, highlights, first paint), the batched DOM measurement invariant, and the contracts of `liftClip` and `MeasureJob.resolutionNeedChanged` in src/scheduler.ts.",
     limits:
       "Uses a fake font in happy-dom; browser shaping is checked by verify:browser. Where a highlight makes a longer cut narrower, the search may stop at a shorter one.",
   },
   histories: {
     arbitrary: fc.record({
-      ops: fc.array(opArb, { minLength: 1, maxLength: 14 }),
+      ops: fc.array(opArb, { minLength: 1, maxLength: 16 }),
       glow: fc.constantFrom(-0.5, 1, 14),
     }),
-    states: ["batched", "dom-measured", "highlighted", "updated", "requeried", "resized", "unmounted", "settled-together"],
+    states: ["batched", "dom-measured", "highlighted", "updated", "requeried", "resized", "unmounted", "settled-together", "clipped-for-width", "clipped-for-fonts", "left-while-clipped", "follows-resolution", "ignores-resolution"],
     runs: 40,
     fixedSeeds: [14],
     constructed: [
@@ -509,6 +695,50 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
           ],
         }),
       },
+      {
+        // Cell 0 narrows twice, so a clip lifted only on paper is missing the second time. Cell 1 goes back
+        // to its width before the frame. Cell 2 leaves clipped.
+        name: "boxes narrow and fonts change",
+        enters: ["resized", "unmounted", "clipped-for-width", "clipped-for-fonts", "left-while-clipped"],
+        build: () => ({
+          glow: 1,
+          ops: [
+            ...[0, 1, 2].map((id): Op => ({ type: "mount", spec: { id, text: TEXTS[0]!, query: undefined, mode: id === 1 ? "end" : "middle", startEllipsis: false, width: 220, kind: "plain" } })),
+            { type: "flush" },
+            { type: "resize", id: 0, width: 160 },
+            { type: "resize", id: 1, width: 100 },
+            { type: "resize", id: 2, width: 100 },
+            { type: "commit" },
+            { type: "resize", id: 1, width: 220 },
+            { type: "unmount", id: 2 },
+            { type: "flush" },
+            { type: "resize", id: 0, width: 100 },
+            { type: "commit" },
+            { type: "flush" },
+            { type: "fonts" },
+            { type: "commit" },
+          ],
+        }),
+      },
+      {
+        // The match comes and goes, then the style, each alone, in both modes.
+        name: "the DOM is needed, then not",
+        enters: ["highlighted", "dom-measured", "requeried", "updated", "follows-resolution", "ignores-resolution"],
+        build: () => {
+          const cells = (["middle", "end"] as const).map((mode, id) => ({ id, text: TEXTS[0]!, query: undefined, mode, startEllipsis: false }));
+          const restyle = (kind: CellKind) => cells.map((cell): Op => ({ type: "update", ...cell, kind }));
+          const requery = (query: string | undefined) => cells.map(({ id }): Op => ({ type: "requery", id, query }));
+          const flush: Op = { type: "flush" };
+          return {
+            glow: 1,
+            ops: [
+              ...cells.map((cell): Op => ({ type: "mount", spec: { ...cell, width: 160, kind: "plain" } })),
+              flush, ...requery("oak"), flush, ...requery("missing"), flush, ...restyle("dom"), flush, ...restyle("plain"), flush,
+              { type: "mount", spec: { id: 2, text: TEXTS[0]!, query: "oak", mode: "middle", startEllipsis: false, width: 160, kind: "dom-highlight" } },
+            ],
+          };
+        },
+      },
     ],
   },
   model: ({ ops }) => finalSpecsFromOps(ops),
@@ -518,7 +748,7 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
     observe("result", { ...runHistory(history), alone });
   },
   check: ({ glow }, trace, owed) => {
-    const { shown, settled, strayProbes, alone } = resultOf(trace);
+    const { shown, settled, clips, listening, idleWrites, idleNotices, strayProbes, alone } = resultOf(trace);
     if (strayProbes > 0) return violation("result", `left ${strayProbes} probe roots in document.body`, "no probe root left");
     const missing = differs("result", "surviving cells", shown.map(({ id }) => id), owed.map(({ id }) => id));
     if (missing) return missing;
@@ -526,6 +756,15 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
       const broken = brokenLaw(cell, at, glow);
       if (broken) return violation("result", broken.detail, broken.law);
     }
+    for (const { id, owed: owedClip, clipped } of clips) {
+      if (owedClip && !clipped) return violation("result", `cell ${id} paints a string it has no room for, unclipped`, "clipped until measured");
+      if (!owedClip && clipped) return violation("result", `cell ${id} settled or left, still clipped`, "clip lifted");
+    }
+    if (idleWrites > 0) return violation("result", `${idleWrites} overflow writes that changed nothing`, "no idle overflow write");
+    for (const { cell, listens } of listening) {
+      if (listens !== followsResolution(cell)) return violation("result", `cell ${JSON.stringify(cell)}: listens is ${listens}`, "listens when the DOM measures");
+    }
+    if (idleNotices > 0) return violation("result", `${idleNotices} notices of an unchanged need`, "told only of a changed need");
     return differs("result", "same cut as alone", shown, alone) ?? pass;
   },
   calibrations: [
@@ -544,6 +783,15 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
         return trace.map((o) => ({ ...o, value: { ...result, shown: result.shown.map((c, i) => (i === 0 ? { ...c, text: "corrupted" } : c)) } }));
       },
     },
+    ...CLIP_AND_NEED_FAULTS.map(({ name, law, history, corrupt }) => ({
+      name,
+      law,
+      history: { constructed: history },
+      corrupt: (trace: ReadonlyArray<{ checkpoint: string; value: unknown }>) => {
+        const result = resultOf(trace);
+        return trace.map((o) => ({ ...o, value: { ...result, ...corrupt(result) } }));
+      },
+    })),
     ...(Object.keys(LAWS) as Array<keyof typeof LAWS>).map((law) => ({
       name: `a first cell that breaks: ${law}`,
       law,
