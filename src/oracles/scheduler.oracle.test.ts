@@ -613,8 +613,12 @@ function finalSpecsFromOps(ops: Op[]): CellSpec[] {
   return [...live.values()].sort((a, b) => a.id - b.id);
 }
 
-function measureEachAlone(specs: CellSpec[], glow: number): Shown[] {
-  return specs.map((spec) => runHistory({ ops: [{ type: "mount", spec }], glow }).shown[0]!);
+function measureEachAlone(specs: CellSpec[], glow: number): { alone: Shown[]; errors: string[] } {
+  const runs = specs.map((spec) => runHistory({ ops: [{ type: "mount", spec }], glow }));
+  return {
+    alone: runs.map(({ shown }) => shown[0]!),
+    errors: runs.flatMap(({ errors }, index) => errors.map((error) => `cell ${specs[index]!.id} measured alone: ${error}`)),
+  };
 }
 
 const cellSpecArb: fc.Arbitrary<CellSpec> = fc.record({
@@ -1024,8 +1028,9 @@ oracleProperty<SchedulerHistory, CellSpec[]>({
   model: ({ ops }) => finalSpecsFromOps(ops),
   reached: (_history, trace) => resultOf(trace).states,
   driver: (history, observe) => {
-    const alone = measureEachAlone(finalSpecsFromOps(history.ops), history.glow);
-    observe("result", { ...runHistory(history), alone });
+    const { alone, errors } = measureEachAlone(finalSpecsFromOps(history.ops), history.glow);
+    const run = runHistory(history);
+    observe("result", { ...run, errors: [...run.errors, ...errors], alone });
   },
   check: ({ glow }, trace, owed) => {
     const { shown, answers, frames, late, errors, settled, clips, listening, idleWrites, idleNotices, strayProbes, alone } = resultOf(trace);
