@@ -59,12 +59,6 @@ after publication, rerun the workflow; `package-kit publish --resume` finishes i
 republishing. npmjs.org trusts the workflow file once, the owner's step:
 `npm trust github inline-truncate --file release-npm.yml --repo maxvyshniakov/inline-truncate --allow-publish`.
 
-0.5.0, the first version under this name, was published by the owner from their machine
-(`npm publish --access public`, no provenance, tag pushed by hand). npmjs.org then holds the trusted
-publisher as "Pending validation" until one publication from `release-npm.yml`. The `0.0.0-stage` version
-npmjs.org shows is its own placeholder for a trusted publisher set up on the website for a new name;
-publishing that version is refused.
-
 The old name, `@maxvyshniakov/text-truncate` (up to 0.4.1), lives only in the private GitHub Packages
 registry and receives no further releases. It was never on npmjs.org, and GitHub Packages has no
 deprecation, so it carries no deprecation notice.

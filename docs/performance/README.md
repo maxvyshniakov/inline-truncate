@@ -133,6 +133,6 @@ bun run check:browser -- --browser=firefox --output=artifacts/perf/check.firefox
 bun run perf:test
 ```
 
-Recorded 2026-11-05 captures and their generated Markdown summaries live beside
-this file. A baseline may expose an existing correctness failure that a candidate
+Captures and their generated Markdown summaries are written to `artifacts/perf/`, which git ignores; only the dated
+result summaries are kept beside this file. A baseline may expose an existing correctness failure that a candidate
 fixes; such a baseline is not evidence that the prior implementation was correct.
