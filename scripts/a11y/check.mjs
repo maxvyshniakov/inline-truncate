@@ -13,24 +13,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { createServer } from "vite";
-import { chromium, firefox, webkit } from "playwright";
+import { firefox } from "playwright";
+import { browserName, createHarnessServer, launchBrowser, systemFirefox } from "../browser-harness.mjs";
 
-if (process.env.TMPDIR && process.env.TMPDIR.length > 60) process.env.TMPDIR = "/tmp";
-
-const args = process.argv.slice(2);
-const browserName = args.find((a) => a.startsWith("--browser="))?.slice(10) ?? "chromium";
 const output = path.resolve(`artifacts/a11y/${browserName}.json`);
 const CUT_WORD = "northern";
-
-const systemFirefox = process.env.FIREFOX_PATH
-  ?? { darwin: "/Applications/Firefox.app/Contents/MacOS/firefox", linux: "/snap/bin/firefox" }[process.platform];
-const hasSystemFirefox = Boolean(systemFirefox && fs.existsSync(systemFirefox));
 
 async function firefoxEngineMatches(url, cases) {
   // Prefer the stable Firefox that Playwright's moz-firefox channel launches;
   // fall back to Playwright's bundled Firefox when system Firefox is absent (e.g. ubuntu-latest CI).
-  const executable = hasSystemFirefox ? systemFirefox : firefox.executablePath();
+  const executable = systemFirefox ?? firefox.executablePath();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tt-a11y-ff-"));
   const child = spawn(executable, ["--headless", "--no-remote", "--profile", profile, "--remote-debugging-port=0"], { stdio: ["ignore", "ignore", "pipe"] });
   try {
@@ -97,19 +89,12 @@ async function firefoxEngineMatches(url, cases) {
 const settledExpression = `(() => window.a11yCases?.every((c) => !c.expectTruncated
   || document.querySelector('[data-case="' + c.id + '"] [data-truncate]')?.dataset.truncateState === "truncated"))()`;
 
-const server = await createServer({
-  configFile: false,
-  root: process.cwd(),
-  logLevel: "error",
-  server: { port: 0, host: "127.0.0.1", hmr: false, watch: null },
-});
+const server = await createHarnessServer();
 let browser;
 try {
   await server.listen();
   const url = `${server.resolvedUrls.local[0]}scripts/a11y/index.html`;
-  const launcher = { chromium, firefox, webkit }[browserName];
-  if (!launcher) throw new Error(`Unsupported browser ${browserName}`);
-  browser = await launcher.launch({ headless: true, ...(browserName === "firefox" && hasSystemFirefox ? { channel: "moz-firefox" } : {}) });
+  browser = await launchBrowser();
   const browserContext = await browser.newContext({ viewport: { width: 800, height: 600 } });
   if (browserName === "chromium") await browserContext.grantPermissions(["clipboard-read", "clipboard-write"]);
   const page = await browserContext.newPage();
@@ -156,11 +141,9 @@ try {
       let visibleWordMatches = 0;
       while (visibleWordMatches < 5 && window.find("draft", false, false, false, false, false, false)) visibleWordMatches++;
       for (const table of others) table.style.display = "";
-      const found = !hit ? "none"
-        : (hit.nodeType === Node.ELEMENT_NODE ? hit : hit.parentElement)?.closest("[data-truncate-full-text]") ? "hidden copy"
-        : "found";
-      selection.removeAllRanges();
       const anchor = hit && (hit.nodeType === Node.ELEMENT_NODE ? hit : hit.parentElement);
+      const found = !hit ? "none" : anchor?.closest("[data-truncate-full-text]") ? "hidden copy" : "found";
+      selection.removeAllRanges();
       return {
         findAnchor: anchor ? `${anchor.tagName.toLowerCase()}${[...anchor.attributes].map((a) => `[${a.name}]`).join("")}` : null,
         state: root.dataset.truncateState ?? "",

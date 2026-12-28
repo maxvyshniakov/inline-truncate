@@ -9,32 +9,18 @@
 // (4) Tab skips it.
 import fs from "node:fs";
 import path from "node:path";
-import { createServer } from "vite";
-import { chromium, firefox, webkit } from "playwright";
+import { browserName, createHarnessServer, launchBrowser } from "../browser-harness.mjs";
 
-if (process.env.TMPDIR && process.env.TMPDIR.length > 60) process.env.TMPDIR = "/tmp";
-
-const args = process.argv.slice(2);
-const browserName = args.find((a) => a.startsWith("--browser="))?.slice(10) ?? "chromium";
 const output = path.resolve(`artifacts/a11y/pointer.${browserName}.json`);
 // Progress on stderr, so a stalled engine shows the step it stalled in.
 const step = (name) => process.stderr.write(`[pointer ${browserName}] ${name}\n`);
 
-const server = await createServer({
-  configFile: false,
-  root: process.cwd(),
-  logLevel: "error",
-  server: { port: 0, host: "127.0.0.1", hmr: false, watch: null },
-});
+const server = await createHarnessServer();
 let browser;
 try {
   await server.listen();
   const url = `${server.resolvedUrls.local[0]}scripts/a11y/pointer.html`;
-  const launcher = { chromium, firefox, webkit }[browserName];
-  if (!launcher) throw new Error(`Unsupported browser ${browserName}`);
-  const systemFirefox = process.env.FIREFOX_PATH ?? { darwin: "/Applications/Firefox.app/Contents/MacOS/firefox", linux: "/snap/bin/firefox" }[process.platform];
-  const firefoxOptions = browserName === "firefox" && systemFirefox && fs.existsSync(systemFirefox) ? { channel: "moz-firefox" } : {};
-  browser = await launcher.launch({ headless: true, ...firefoxOptions });
+  browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
   if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const page = await context.newPage();
@@ -251,8 +237,7 @@ try {
   const tripleBox = await rect("1-0");
   const triplePoint = { x: tripleBox.left + tripleBox.width / 2, y: tripleBox.top + tripleBox.height / 2 };
   const tripleClick = await gesture(triplePoint, 3);
-  if (tripleDriveable) checkCopied("triple-click", tripleClick, ["1-0"]);
-  else checkCopied("triple-click", tripleClick, []);
+  checkCopied("triple-click", tripleClick, tripleDriveable ? ["1-0"] : []);
   await page.mouse.click(triplePoint.x, triplePoint.y, { clickCount: 3 });
   const tripleClipboard = await readClipboard();
   checkCopied("triple-click clipboard", tripleClipboard, tripleDriveable ? ["1-0"] : []);

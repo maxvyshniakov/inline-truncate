@@ -14,13 +14,9 @@
 // Measured and CSS truncation keep the same end of the text and put the dots
 // on the same side, in left-to-right and right-to-left text.
 import fs from "node:fs";
-import { createServer } from "vite";
-import { chromium, firefox, webkit } from "playwright";
+import { browserName, createHarnessServer, launchBrowser } from "../browser-harness.mjs";
 import { decodePng } from "./png.mjs";
 
-if (process.env.TMPDIR && process.env.TMPDIR.length > 60) process.env.TMPDIR = "/tmp";
-
-const browserName = process.argv.find((a) => a.startsWith("--browser="))?.slice(10) ?? "chromium";
 const DPR = 2;
 const MATCH_FOREGROUND = "rgb(0, 0, 0)";
 // Paint snaps to device pixels, 0.5 CSS px at this ratio: a 1px extension
@@ -199,16 +195,12 @@ function problems(cell, byId) {
   return found;
 }
 
-const server = await createServer({ configFile: false, root: process.cwd(), logLevel: "error", server: { port: 0, host: "127.0.0.1", hmr: false, watch: null } });
+const server = await createHarnessServer();
 let browser;
 const failures = [];
 try {
   await server.listen();
-  const launcher = { chromium, firefox, webkit }[browserName];
-  if (!launcher) throw new Error(`Unsupported browser ${browserName}`);
-  const systemFirefox = process.env.FIREFOX_PATH ?? { darwin: "/Applications/Firefox.app/Contents/MacOS/firefox", linux: "/snap/bin/firefox" }[process.platform];
-  const firefoxOptions = browserName === "firefox" && systemFirefox && fs.existsSync(systemFirefox) ? { channel: "moz-firefox" } : {};
-  browser = await launcher.launch({ headless: true, ...firefoxOptions });
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 400, height: 1200 }, deviceScaleFactor: DPR });
   page.on("pageerror", (error) => failures.push(`page error: ${error.message}`));
   await page.goto(`${server.resolvedUrls.local[0]}scripts/highlight/page.html`);
