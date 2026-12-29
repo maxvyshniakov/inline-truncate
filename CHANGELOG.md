@@ -4,10 +4,13 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
+## 0.8.2 - 2026-12-30
+
 ### Changed
 
 - Supported browsers are now written down in the README: the Chrome, Edge and Firefox versions that were current
   12 months ago, and newer; Safari 18 and newer on macOS and iOS. No code changes.
+- Bundle `full`: 59007 B, 22362 B gzip (-1218 B / -2.02% vs 0.8.1).
 
 ## 0.8.1 - 2026-12-26
 
