@@ -4,6 +4,13 @@ Versions and release rules: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Unreleased
 
+## 0.8.3 - 2026-12-30
+
+### Changed
+
+- Update inline-measure from ^0.6.4 to ^0.6.5.
+- Bundle `full`: 58979 B, 22349 B gzip (-28 B / -0.05% vs 0.8.2).
+
 ## 0.8.2 - 2026-12-30
 
 ### Changed
