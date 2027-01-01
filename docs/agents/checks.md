@@ -5,8 +5,13 @@
 - Types: `bun run typecheck:fast` (the build config only), `bun run typecheck` (build and tests).
 - Lint: `bun run lint`.
 - Changelog: `bun run check:changelogs`.
-- Test hygiene: `bun run check:hygiene` after changing a test. The rules are `testHygiene` in `package-kit.config.mjs`;
-  `test-hygiene-baseline.json` is empty, so any finding fails. Fix the test instead of adding to the baseline.
+- Test hygiene: `bun run check:hygiene` after changing a test or a browser check (`scripts/a11y/`, `scripts/highlight/`,
+  `scripts/browser-harness.mjs`). The rules are `testHygiene` in `package-kit.config.mjs`. `test-hygiene-baseline.json`
+  freezes, per rule and file, the `ui-assertion`, `css-file-read` and `inline-browser-mock` findings that predate the rules;
+  every other rule has none. Counts only shrink: a new finding fails, in a listed file or a clean one. After removing one,
+  run `bun run check:hygiene -- --update` and commit the lower baseline; until then the check fails (`verify --release`
+  only warns). Never raise a count: fix the test, use the shared mocks in `src/__tests__/measured-layout.ts`, or give a
+  wait that is meant to be fixed a `// sleep-ok: <reason>` comment.
 - Oracles: `bun run test:oracles` after a change to `src/truncation.ts`, `src/graphemes.ts` or `src/scheduler.ts` (below).
 
 ## Full gate

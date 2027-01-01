@@ -218,7 +218,7 @@ try {
     await page.mouse.click(point.x, point.y, { clickCount });
     const selected = await selection();
     await clearSelection();
-    // Past the engine's multi-click interval, so the next gesture starts a new count.
+    // sleep-ok: past the engine's multi-click interval, so the next gesture starts a new count.
     await page.waitForTimeout(800);
     return selected;
   };
@@ -242,6 +242,7 @@ try {
   const tripleClipboard = await readClipboard();
   checkCopied("triple-click clipboard", tripleClipboard, tripleDriveable ? ["1-0"] : []);
   await clearSelection();
+  // sleep-ok: past the engine's multi-click interval, so the drag starts a new count.
   await page.waitForTimeout(800);
 
   step("drag");

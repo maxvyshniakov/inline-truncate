@@ -136,6 +136,10 @@ test("every BROWSER_SCRIPTS entry in scripts/verify.mjs is defined in package.js
     buildSteps({ release: true })[0].command,
     ["bun", ["run", "check:changelogs", "--", "--release"]],
   );
+  // A lowered count only warns while a release is checked; any other run fails on it.
+  const hygieneCommand = (release) => buildSteps({ release }).find((step) => step.name === "test-hygiene").command;
+  assert.deepEqual(hygieneCommand(false), ["bun", ["run", "check:hygiene"]]);
+  assert.deepEqual(hygieneCommand(true), ["bun", ["run", "check:hygiene", "--", "--warn-lowered"]]);
 
   const cliReject = spawnSync(process.execPath, [path.join(root, "scripts/verify.mjs"), "--unknown-flag"], {
     cwd: root,

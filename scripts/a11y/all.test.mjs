@@ -26,6 +26,7 @@ async function waitForFile(file, timeoutMs = 5000) {
       const content = fs.readFileSync(file, "utf8").trim();
       if (content) return content;
     }
+    // sleep-ok: interval of a poll bounded by the deadline above.
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`Timed out waiting for ${file}`);
@@ -35,6 +36,7 @@ async function waitUntilDead(pid, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (!isAlive(pid)) return;
+    // sleep-ok: interval of a poll bounded by the deadline above.
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`Process ${pid} still alive after ${timeoutMs}ms`);

@@ -60,6 +60,7 @@ async function firefoxEngineMatches(url, cases) {
     for (let i = 0; i < 100; i++) {
       const { result } = await evaluate(settledExpression);
       if (result.value) break;
+      // sleep-ok: interval of a bounded poll that ends as soon as the page has settled.
       await new Promise((r) => setTimeout(r, 100));
     }
     const located = {};

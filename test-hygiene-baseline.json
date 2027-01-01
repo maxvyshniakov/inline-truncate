@@ -3,8 +3,26 @@
   "rules": {
     "fixed-sleep": {},
     "timing-assert": {},
+    "ui-assertion": {
+      "src/index.test.tsx": 4,
+      "src/pre-paint.test.tsx": 3,
+      "src/root-box.test.tsx": 6,
+      "src/scheduler-batch.test.tsx": 2,
+      "src/strategy.test.tsx": 10,
+      "src/text-truncate.test.tsx": 9
+    },
     "classname-split": {},
+    "css-file-read": {
+      "src/harness-css.test.tsx": 1
+    },
     "unasserted-computed-style-spy": {},
-    "unfiltered-console-spy": {}
+    "browser-fixed-sleep": {},
+    "unfiltered-console-spy": {},
+    "inline-browser-mock": {
+      "src/index.test.tsx": 5,
+      "src/measurement-cache.test.tsx": 1,
+      "src/scheduler-batch.test.tsx": 1,
+      "src/text-truncate.test.tsx": 3
+    }
   }
 }

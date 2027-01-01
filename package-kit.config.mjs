@@ -12,16 +12,23 @@ const BUNDLED = ["cn", "inline-measure"];
 const INSTALLED = [...BUNDLED, "linebreak", "unicode-trie", "fflate", "react", "react-dom", "scheduler"];
 
 export default {
-  // package-kit test-hygiene (bun run check:hygiene); counts only shrink. Left out: ui-assertion, css-file-read and
-  // inline-browser-mock, which existing tests do not meet.
+  // package-kit test-hygiene (bun run check:hygiene); every rule; counts only shrink. The browser checks
+  // live in folders package-kit's default browserChecks globs miss.
   testHygiene: {
     rules: [
       "fixed-sleep",
       "timing-assert",
+      "ui-assertion",
       "classname-split",
+      "css-file-read",
       "unasserted-computed-style-spy",
+      "browser-fixed-sleep",
       "unfiltered-console-spy",
+      "inline-browser-mock",
     ],
+    browserChecks: ["scripts/a11y/*.mjs", "scripts/highlight/*.mjs", "scripts/browser-harness.mjs"],
+    browserExclude: ["**/node_modules/**", "**/dist/**", "scripts/perf/**"],
+    mockAdapters: ["src/__tests__/measured-layout.ts"],
   },
   packedConsumer: {
     // The bundler for the pure-imports probe, at its devDependencies pin.

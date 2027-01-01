@@ -60,7 +60,7 @@ it("avoids extra getComputedStyle reads when creating styled probes", () => {
   const source = document.createElement("span");
   document.body.append(source);
   const styleSpy = vi.spyOn(window, "getComputedStyle");
-  const computed = window.getComputedStyle(source);
+  const computed = getComputedStyle(source);
   const probe = createStyledProbe({ element: source, computed, lang: "" });
   // Only the read above: the spy sees reads, and the probe adds none.
   expect(styleSpy).toHaveBeenCalledTimes(1);
