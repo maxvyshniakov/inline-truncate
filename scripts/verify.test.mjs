@@ -3,12 +3,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { buildSteps } from "./verify.mjs";
 
 const root = new URL("../", import.meta.url);
+const rootPath = fileURLToPath(root);
 
 /** Bun reads TOML; Node does not. */
 function readToml(file) {
@@ -62,28 +64,35 @@ const filesInTree = (...pathspecs) =>
     .split("\0")
     .filter((file) => file && existsSync(new URL(file, root)));
 
-const shellLines = (command) =>
+const shellOutput = (command) =>
   execFileSync("sh", ["-c", command], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, PATH: `${fileURLToPath(new URL("node_modules/.bin", root))}:${process.env.PATH}` },
-  })
-    .split("\n")
-    .filter(Boolean);
+    env: { ...process.env, PATH: [path.join(rootPath, "node_modules/.bin"), process.env.PATH].join(path.delimiter) },
+  });
 
 /**
  * The test files a package script runs, as repository paths. The shell expands the arguments as it does for the script;
- * `node --test` then expands the globs left in them, and Vitest lists its own files.
+ * `node --test` then expands the globs left in them, and Vitest lists the tests its config and `-t` select. It has to
+ * load the files for that: a static parse misses the tests `oracleProperty` registers.
  */
 function testFilesRunBy(script) {
   return script.split(" && ").flatMap((command) => {
     if (command.startsWith("node --test ")) {
-      return globSync(shellLines(command.replace("node --test", "printf '%s\\n'")), { cwd: root });
+      const args = shellOutput(command.replace("node --test", "printf -- '%s\\n'")).split("\n").filter(Boolean);
+      const options = args.filter((arg) => arg.startsWith("-"));
+      assert.deepEqual(options, [], `an option can change which tests run: ${command}`);
+      return globSync(args, { cwd: rootPath });
     }
     assert.match(command, /^(\w+=\S+ )*vitest .*\brun\b/, `unknown test runner: ${command}`);
-    return shellLines(command.replace(/\brun\b/, "list --filesOnly"));
+    const tests = JSON.parse(shellOutput(command.replace(/\brun\b/, "list --json --no-static-parse")));
+    return [...new Set(tests.map(({ file }) => path.relative(rootPath, file)))];
   });
 }
+
+/** Names that say "test", those no runner here takes included: such a file must fail the check, not be skipped. */
+const isTestFile = (file) =>
+  /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) || /^scripts\/(.*\/)?test-[^/]*\.[cm]?[jt]sx?$/.test(file);
 
 const lanefather = readToml(fileURLToPath(new URL("../.lanefather.toml", import.meta.url)));
 
@@ -111,6 +120,6 @@ test("typecheck covers every TypeScript file under scripts/", () => {
 
 test("the test and oracle steps run every test file under src/ and scripts/", () => {
   const run = new Set([scripts.test, scripts["test:oracles"]].flatMap(testFilesRunBy));
-  const testFiles = filesInTree("src", "scripts").filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
+  const testFiles = filesInTree("src", "scripts").filter(isTestFile);
   assert.deepEqual(testFiles.filter((file) => !run.has(file)), []);
 });

@@ -2,9 +2,12 @@
 
 ## Focused
 - Unit tests: `bunx vitest --config vitest.config.ts run src/<file>.test.ts`.
-  `bun run test` runs `scripts/**/*.test.mjs` in Node and every other test in Vitest; `scripts/verify.test.mjs` fails for
-  a test file under `src/` or `scripts/` that neither it nor `test:oracles` runs. Vitest defaults to happy-dom: start a
-  script test that needs plain Node with `// @vitest-environment node`.
+  `bun run test` runs `scripts/**/*.test.mjs` in Node, and `*.test.{ts,tsx}` under `src/` (outside `src/oracles/`) and
+  `*.test.{ts,tsx,mts,cts}` under `scripts/` in Vitest; `bun run test:oracles` runs `src/oracles/*.oracle.test.ts`.
+  `scripts/verify.test.mjs` fails for a `*.test.*` or `*.spec.*` file under `src/` or `scripts/`, or a `test-*` file under
+  `scripts/`, that neither runs: another name or extension, or an oracle file with no test that the `-t` of
+  `test:oracles` selects. Vitest defaults to happy-dom: start a script test that needs plain Node with
+  `// @vitest-environment node`.
 - Types: `bun run typecheck:fast` (the build config only), `bun run typecheck` (build, tests and the
   TypeScript under `scripts/`; `scripts/verify.test.mjs` fails for a file it misses).
 - Lint: `bun run lint`. It includes the `@interfere/landmines` rules for tests that lie or flake, as errors;

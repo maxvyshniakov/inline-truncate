@@ -35,7 +35,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.build.json && tsc --noEmit -p tsconfig.test.json",
     "typecheck:fast": "tsc --noEmit -p tsconfig.build.json",
     "perf:capture": "slotfather run -n all --priority batch -- node scripts/perf/run.mjs",
-    "perf:test": "node --test scripts/perf/*.test.mjs",
+    "perf:test": "node --test 'scripts/perf/**/*.test.mjs'",
     "verify:browser": "node scripts/run-leased.mjs 1 node scripts/verify.mjs --browser",
     "check:browser": "node scripts/run-leased.mjs 1 node scripts/perf/run.mjs --check",
     "check:browser:engine": "node scripts/perf/run.mjs --check",
