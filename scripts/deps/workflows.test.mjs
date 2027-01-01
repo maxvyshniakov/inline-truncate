@@ -19,7 +19,7 @@ function parseWorkflow(filePath) {
       'const fs=require("node:fs"); console.log(JSON.stringify(Bun.YAML.parse(fs.readFileSync(process.argv[1], "utf8"))))',
       filePath,
     ],
-    { encoding: "utf8" },
+    { cwd: root, encoding: "utf8" },
   );
   return JSON.parse(stdout);
 }
