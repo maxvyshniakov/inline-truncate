@@ -5,12 +5,15 @@
 - Types: `bun run typecheck:fast` (the build config only), `bun run typecheck` (build and tests).
 - Lint: `bun run lint`. It includes the `@interfere/landmines` rules for tests that lie or flake, as errors;
   `scripts/lint-config.test.mjs` plants a violation of each. Fix the finding, never suppress it. Off:
-  - `no-test-doubles` outside `scripts/` and `src/oracles/`, and in `scheduler.oracle.test.ts`: happy-dom has no Canvas,
-    layout or frames, so those tests replace them (82 findings).
-  - `no-cold-start-in-test`: the script tests exist to start processes (58 findings).
-  - `no-fixed-sleep` in `scripts/a11y/pointer.mjs`: two waits for the browser's own multi-click interval, which has no event.
+  - `no-test-doubles` outside `scripts/` and `src/oracles/`: happy-dom has no Canvas, layout or frames, so those tests
+    replace them (74 findings).
+  - `no-cold-start-in-test` in `scripts/`: the script tests exist to start processes.
   - `no-stale-render-assertion`, `no-styling-class-assertion`, `no-clipboard-read-text` and `strict-msw`: no
     `*.browser.test.*` files or MSW here.
+
+  An `allow` entry in `.oxlintrc.json` is a file's exact count of findings: `scheduler.oracle.test.ts` (8, frames) and
+  `scripts/a11y/pointer.mjs` (2 waits for the browser's own multi-click interval, which has no event). Lint fails above
+  it and below it: lower the count after removing a finding, never raise it.
 - Changelog: `bun run check:changelogs`.
 - Test hygiene: `bun run check:hygiene` after changing a test or a browser check (`scripts/a11y/`, `scripts/highlight/`,
   `scripts/browser-harness.mjs`). The rules are `testHygiene` in `package-kit.config.mjs`. `test-hygiene-baseline.json`
@@ -24,8 +27,8 @@
 ## Full gate
 - `bun run verify` (`scripts/verify.mjs`, leased via `scripts/run-leased.mjs 1`): changelog, `package-kit check`, build,
   bundle size, packed consumer, lint, test hygiene, tests, oracles and types. Declarative local/pre-push steps live in `.lanefather.toml` (`lanefather verify`).
-- The two step lists must match: `scripts/verify.test.mjs` fails when a step or its command is in one only. What
-  `verify --release` adds to a step is listed there as `RELEASE_ARGUMENTS`; the browser steps run only under `--browser`.
+- The two step lists must match: `scripts/verify.test.mjs` fails when a step or its command is in one only, or
+  when verify lists a step before one it `needs`. What `verify --release` adds to a step is listed there as `RELEASE_ARGUMENTS`; the browser steps run only under `--browser`.
   When a step starts reading another file, add that file to its `inputs`.
 - The pre-push hook runs `lanefather verify`; run it by hand only to reproduce a hook failure.
 - Dependencies: the packed-consumer check lists every package an install may bring (`packedConsumer.allowedDependencies` in

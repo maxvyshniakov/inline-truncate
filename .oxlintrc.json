@@ -4,6 +4,7 @@
   "jsPlugins": [{ "name": "landmines", "specifier": "@interfere/landmines" }],
   "rules": {
     "landmines/no-cold-import-in-test": "error",
+    "landmines/no-cold-start-in-test": "error",
     "landmines/no-conditional-expect": "error",
     "landmines/no-elapsed-time-bound": "error",
     "landmines/no-fixed-sleep": "error",
@@ -19,16 +20,21 @@
   },
   "overrides": [
     {
-      "files": ["scripts/**/*.test.*", "src/oracles/**"],
-      "excludeFiles": ["src/oracles/scheduler.oracle.test.ts"],
+      "files": ["scripts/**", "src/oracles/**"],
       "rules": {
-        "landmines/no-test-doubles": "error"
+        "landmines/no-test-doubles": ["error", { "allow": { "src/oracles/scheduler.oracle.test.ts": 8 } }]
+      }
+    },
+    {
+      "files": ["scripts/**"],
+      "rules": {
+        "landmines/no-cold-start-in-test": "off"
       }
     },
     {
       "files": ["scripts/a11y/pointer.mjs"],
       "rules": {
-        "landmines/no-fixed-sleep": "off"
+        "landmines/no-fixed-sleep": ["error", { "allow": { "scripts/a11y/pointer.mjs": 2 } }]
       }
     }
   ],
