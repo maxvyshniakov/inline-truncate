@@ -12,10 +12,10 @@ import { buildSteps } from "./verify.mjs";
 const root = new URL("../", import.meta.url);
 const rootPath = fileURLToPath(root);
 
-/** Bun reads TOML; Node does not. */
+/** Bun reads TOML; Node does not. It also reads the bunfig.toml of its working directory. */
 function readToml(file) {
   const code = 'console.log(JSON.stringify(Bun.TOML.parse(await Bun.file(process.argv[1]).text())))';
-  return JSON.parse(execFileSync("bun", ["-e", code, file], { encoding: "utf8" }));
+  return JSON.parse(execFileSync("bun", ["-e", code, file], { cwd: root, encoding: "utf8" }));
 }
 
 /** Steps as `{ name, command }` in name order: Lanefather orders its steps by `needs`. */
