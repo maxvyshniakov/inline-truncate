@@ -767,16 +767,17 @@ describe("truncateText Wave A algorithmic invariants", () => {
       "a\r\nbc\r\ndefghij",
       "👨‍👩‍👧‍👦",
     ];
-    for (const text of texts) {
-      for (const mode of ["middle", "end"] as const) {
-        for (const maxWidth of [12, 30, 60, 120, 240, 480]) {
+    const results = texts.flatMap((text) =>
+      (["middle", "end"] as const).flatMap((mode) =>
+        [12, 30, 60, 120, 240, 480].map((maxWidth) => {
           const result = truncateText({ text, maxWidth, mode, measureText: widthOf });
-          if (result.truncated && result.text !== "...") {
-            expect(widthOf(result.text)).toBeLessThanOrEqual(maxWidth);
-          }
-        }
-      }
-    }
+          return { text, mode, maxWidth, result, width: widthOf(result.text) };
+        }),
+      ),
+    );
+    // A bare "..." is the shortest answer there is, so it may be wider than the box.
+    expect(results.filter(({ result, width, maxWidth }) => result.text !== "..." && width > maxWidth)).toEqual([]);
+    expect(results.some(({ result }) => result.truncated && result.text !== "...")).toBe(true);
   });
 });
 

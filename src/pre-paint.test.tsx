@@ -75,19 +75,28 @@ it("settles inside flushSync under StrictMode, whose second effect run replaces 
   expect(shown()).toEqual([0, 1, 2].map((id) => cutOf(id, OLD)));
 });
 
+const MIDDLE_CUT = expect.stringContaining("...");
+
 it.each([
-  ["DOM-measured", "1px", undefined],
-  ["highlighted", "", "oak"],
-])("a document without a body fails alone and does not unmount the tree: %s cells", async (_name, wordSpacing, query) => {
+  { name: "DOM-measured", wordSpacing: "1px", query: undefined, showsOverflow: false, foreignText: OLD },
+  // No width was read there, but Canvas can measure these: its cut shows, unverified.
+  { name: "highlighted", wordSpacing: "", query: "oak", showsOverflow: true, foreignText: MIDDLE_CUT },
+])("a document without a body fails alone and does not unmount the tree: $name cells", async ({ wordSpacing, query, showsOverflow, foreignText }) => {
   const errors: unknown[] = [];
+  let signalReported!: () => void;
+  const reported = new Promise<void>((resolve) => { signalReported = resolve; });
+  const report = (error: unknown) => {
+    errors.push(error);
+    signalReported();
+  };
   const onError = (event: ErrorEvent) => {
     event.preventDefault();
-    errors.push(event.error);
+    report(event.error);
   };
   window.addEventListener("error", onError);
   const nodeErrors = process.listeners("uncaughtException");
   process.removeAllListeners("uncaughtException");
-  process.on("uncaughtException", (error) => errors.push(error));
+  process.on("uncaughtException", report);
   try {
     host.style.wordSpacing = wordSpacing;
     const foreign = document.implementation.createHTMLDocument("");
@@ -97,12 +106,12 @@ it.each([
     foreign.body.remove();
     const cell = (text: string) => <TextTruncate mode="middle" query={query} text={text} />;
     flushSync(() => root.render(<>{createPortal(cell(OLD), container)}{cell(OLD)}{cell(NEW)}</>));
-    expect(shown()).toEqual([expect.stringContaining("..."), expect.stringContaining("...")]);
-    if (query) expect(host.querySelector("[data-truncate]")!.className).toContain("overflow-visible");
-    // No width was read there: a Canvas cut shows if there is one, and nothing counts as verified.
-    expect(shown(container)).toEqual([query ? expect.stringContaining("...") : OLD]);
+    expect(shown()).toEqual([MIDDLE_CUT, MIDDLE_CUT]);
+    expect(host.querySelector("[data-truncate]")!.classList.contains("overflow-visible")).toBe(showsOverflow);
+    expect(shown(container)).toEqual([foreignText]);
     expect(container.querySelector("[data-truncate]")!.className).not.toContain("overflow-visible");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The scheduler rethrows in a microtask; any second error is queued ahead of this continuation.
+    await reported;
     expect(errors).toHaveLength(1);
     expect(shown()).toHaveLength(2);
   } finally {

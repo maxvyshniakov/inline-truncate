@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,37 +11,58 @@ import { fileURLToPath } from "node:url";
 import { runScript } from "./all.mjs";
 
 const ALL_MODULE_URL = new URL("./all.mjs", import.meta.url).href;
+// Only stops a hung test; nothing waits for it.
+const HANG_LIMIT = { timeout: 30_000 };
 
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === "EPERM";
-  }
-}
+/**
+ * A script that never exits and starts a second process that never exits. Each
+ * holds a connection to the test: opening it says the process runs, and the
+ * kernel closes it when the process dies.
+ */
+async function hangingScript(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "a11y-group-"));
+  const connections = [];
+  const closed = [];
+  let signalStarted;
+  const started = new Promise((resolve) => {
+    signalStarted = resolve;
+  });
+  const server = net.createServer((socket) => {
+    // A killed process may reset its connection.
+    socket.on("error", () => {});
+    socket.resume();
+    connections.push(socket);
+    closed.push(new Promise((resolve) => {
+      socket.on("close", resolve);
+    }));
+    if (connections.length === 2) signalStarted();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
 
-async function waitForFile(file, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fs.existsSync(file)) {
-      const content = fs.readFileSync(file, "utf8").trim();
-      if (content) return content;
-    }
-    // sleep-ok: interval of a poll bounded by the deadline above.
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`Timed out waiting for ${file}`);
-}
-
-async function waitUntilDead(pid, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!isAlive(pid)) return;
-    // sleep-ok: interval of a poll bounded by the deadline above.
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`Process ${pid} still alive after ${timeoutMs}ms`);
+  const file = path.join(directory, "hang.mjs");
+  fs.writeFileSync(
+    file,
+    `
+import { spawn } from "node:child_process";
+import net from "node:net";
+// The process dies with its connection, so a failed test leaves none behind.
+net.connect(${server.address().port}, "127.0.0.1").on("close", () => process.exit());
+if (!process.argv.includes("grandchild")) spawn(process.execPath, [process.argv[1], "grandchild"], { stdio: "ignore" });
+`,
+  );
+  t.after(() => {
+    for (const socket of connections) socket.destroy();
+    server.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  return {
+    directory,
+    file,
+    started,
+    openConnections: () => connections.filter((socket) => !socket.destroyed).length,
+    bothDead: () => Promise.all(closed),
+  };
 }
 
 test("runScript resolves false when spawn emits an error", async () => {
@@ -47,71 +70,40 @@ test("runScript resolves false when spawn emits an error", async () => {
   assert.equal(ok, false);
 });
 
-test("runScript kills the detached process group on timeout", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "a11y-timeout-"));
-  const pidFile = path.join(tmpDir, "pids.txt");
-  const childScript = path.join(tmpDir, "hang.mjs");
-  fs.writeFileSync(
-    childScript,
-    `
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-fs.writeFileSync(${JSON.stringify(pidFile)}, process.pid + " " + grandchild.pid);
-setInterval(() => {}, 1000);
-`,
-  );
-  try {
-    const ok = await runScript(process.execPath, [childScript], { timeoutMs: 250 });
-    assert.equal(ok, false);
-    const [childPid, grandchildPid] = (await waitForFile(pidFile)).split(" ").map(Number);
-    await waitUntilDead(childPid);
-    await waitUntilDead(grandchildPid);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+test("runScript kills the detached process group on timeout", HANG_LIMIT, async (t) => {
+  const script = await hangingScript(t);
+  // The limit passes only after both processes run, however slowly they start.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const result = runScript(process.execPath, [script.file], { timeoutMs: 250 });
+  await script.started;
+  t.mock.timers.tick(249);
+  assert.equal(script.openConnections(), 2);
+  t.mock.timers.tick(1);
+  assert.equal(await result, false);
+  await script.bothDead();
 });
 
-test("runAll forwards SIGTERM to the detached child process group and exits", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "a11y-signal-"));
-  const pidFile = path.join(tmpDir, "pids.txt");
-  const childScript = path.join(tmpDir, "hang.mjs");
-  const runnerScript = path.join(tmpDir, "runner.mjs");
-  fs.writeFileSync(
-    childScript,
-    `
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-fs.writeFileSync(${JSON.stringify(pidFile)}, process.pid + " " + grandchild.pid);
-setInterval(() => {}, 1000);
-`,
-  );
+test("runAll forwards SIGTERM to the detached child process group and exits", HANG_LIMIT, async (t) => {
+  const script = await hangingScript(t);
+  const runnerScript = path.join(script.directory, "runner.mjs");
   fs.writeFileSync(
     runnerScript,
     `
 import { runAll } from ${JSON.stringify(ALL_MODULE_URL)};
-await runAll({ engines: ["chromium"], scripts: [${JSON.stringify(childScript)}], timeoutMs: 30_000 });
+await runAll({ engines: ["chromium"], scripts: [${JSON.stringify(script.file)}], timeoutMs: 30_000 });
 `,
   );
-  try {
-    const runner = spawn(process.execPath, [runnerScript], {
-      cwd: path.dirname(fileURLToPath(import.meta.url)),
-      stdio: "ignore",
-    });
-    const exitPromise = new Promise((resolve) => {
-      runner.on("exit", (code, signal) => resolve({ code, signal }));
-    });
-    const [childPid, grandchildPid] = (await waitForFile(pidFile)).split(" ").map(Number);
-    assert.equal(isAlive(childPid), true);
-    assert.equal(isAlive(grandchildPid), true);
+  const runner = spawn(process.execPath, [runnerScript], {
+    cwd: path.dirname(fileURLToPath(import.meta.url)),
+    stdio: "ignore",
+  });
+  t.after(() => runner.kill("SIGKILL"));
+  const exit = once(runner, "exit");
+  await script.started;
+  assert.equal(script.openConnections(), 2);
 
-    runner.kill("SIGTERM");
-    const result = await exitPromise;
-    assert.equal(result.code, 128 + os.constants.signals.SIGTERM);
-    await waitUntilDead(childPid);
-    await waitUntilDead(grandchildPid);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  runner.kill("SIGTERM");
+  const [code] = await exit;
+  assert.equal(code, 128 + os.constants.signals.SIGTERM);
+  await script.bothDead();
 });
