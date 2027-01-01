@@ -6,12 +6,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const commitMarker = "Dependency-Update: true";
+const commitMarker = "Dependency-Update: true";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const allowed = ["package.json", "bun.lock", "CHANGELOG.md", "size-baseline.json"];
 
-export function devAheadOfMain() {
+function devAheadOfMain() {
   git("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main", "refs/heads/dev:refs/remotes/origin/dev");
   const mainSha = git("rev-parse", "origin/main");
   const devSha = git("rev-parse", "origin/dev");

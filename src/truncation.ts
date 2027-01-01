@@ -41,7 +41,7 @@ export function endModeSide(text: string, lineDirection: string): "end" | "start
 }
 
 export const TRUNCATION_MARKER = "...";
-export const MAX_CACHED_WIDTHS = 256;
+const MAX_CACHED_WIDTHS = 256;
 export const MAX_CACHED_CODE_UNITS = 32_768;
 
 /**

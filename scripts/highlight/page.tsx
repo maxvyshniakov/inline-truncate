@@ -5,9 +5,9 @@ import { measureInlineTextWidth } from "inline-measure";
 import { TextTruncate, type TextTruncateProps } from "../../src/index";
 
 // width "fit": the cell takes the text's own width, as Data Grid's fitted column does.
-// reference: a consumer className; the case also renders the root's box on
-// origin/dev (`block w-full min-w-0 truncate` plus that class) in a cell beside it.
-export interface Case extends TextTruncateProps { id: string; width: number | "fit"; reference?: string }
+// reference: a consumer className; the case also renders a plain truncate
+// root (`block w-full min-w-0 truncate` plus that class) in a cell beside it.
+interface Case extends TextTruncateProps { id: string; width: number | "fit"; reference?: string }
 
 const root = createRoot(document.querySelector("#fixture")!);
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));

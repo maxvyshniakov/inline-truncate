@@ -61,9 +61,7 @@ export async function runAll({
   execPath = process.execPath,
 } = {}) {
   let activeChild = null;
-  let interrupted = false;
   const onSignal = (signal) => {
-    interrupted = true;
     killProcessGroup(activeChild?.pid, signal);
     process.exit(128 + (os.constants.signals[signal] ?? 1));
   };
@@ -72,7 +70,6 @@ export async function runAll({
   try {
     for (const engine of engines) {
       for (const script of scripts) {
-        if (interrupted) return false;
         const ok = await runScript(execPath, [script, `--browser=${engine}`], {
           timeoutMs,
           label: `${script} --browser=${engine}`,

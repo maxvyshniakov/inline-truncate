@@ -65,9 +65,9 @@
   highlight is not drawn in the highlight foreground or holds light text, or Data Grid's 1px decoration (emulated in
   `scripts/highlight/page.html`) loses its pixel or its rounded corner on a side, or paints otherwise at the text's
   edge than in its middle. It also fails when the root's box or Inline Measure's width for it differs from
-  origin/dev's root with a consumer's `px-2`, `mx-2`, `border` or `box-border`, and when measured truncation keeps
-  another end of Latin or Arabic text, or draws the dots on another side, than CSS for the same props. Reports and
-  the screenshot land in `artifacts/highlight/`.
+  a plain `block w-full min-w-0 truncate` root with a consumer's `px-2`, `mx-2`, `border` or `box-border`, and when
+  measured truncation keeps another end of Latin or Arabic text, or draws the dots on another side, than CSS for the
+  same props. Reports and the screenshot land in `artifacts/highlight/`.
 - `scripts/harness.css`: the package's Tailwind utilities written out for the four browser harnesses, which have no
   Tailwind build; `src/harness-css.test.tsx` fails when a class the component renders has no rule there.
 

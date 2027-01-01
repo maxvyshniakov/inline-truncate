@@ -17,7 +17,7 @@ const classes = (container: HTMLElement) => [...container.querySelectorAll<HTMLE
 
 // data-grid#148: the room for a highlight decoration is a paint clip 1px past
 // each inline side of a DOM-verified highlighted root, so the root's box, what
-// a host measures on it and a consumer className merge stay as on origin/dev:
+// a host measures on it and a consumer className merge stay as on a plain truncate root:
 // the root has no padding, margin or box-sizing of its own. Plain Canvas-only
 // roots keep overflow-hidden so subpixel discrepancies never add to an
 // ancestor's scroll size. scripts/highlight/check.mjs compares the boxes and
@@ -146,7 +146,7 @@ describe("the root's classes", () => {
   });
 
   for (const utility of ["px-2", "mx-2", "border", "box-border"]) {
-    it(`merge a consumer's ${utility} as on origin/dev, with no box classes of their own`, () => {
+    it(`merge a consumer's ${utility} as on a plain truncate root, with no box classes of their own`, () => {
       measuredLayout(100);
       const { container } = render(
         <>

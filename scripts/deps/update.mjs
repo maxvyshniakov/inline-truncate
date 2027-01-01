@@ -13,7 +13,6 @@ import {
   satisfiesCaret,
 } from "@maxvyshniakov/package-kit/changelog";
 import { today } from "@maxvyshniakov/package-kit/release";
-export { commitMarker } from "./promote.mjs";
 
 export const dependency = "inline-measure";
 

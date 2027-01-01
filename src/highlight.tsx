@@ -1,7 +1,7 @@
 import { indexTextGraphemes, NON_ASCII_OR_CR } from "./graphemes.js";
 import { TRUNCATION_MARKER, type TruncationCut } from "./truncation.js";
 
-export const HIGHLIGHT_SLOT = "highlighted-match";
+const HIGHLIGHT_SLOT = "highlighted-match";
 
 export const HIGHLIGHT_CLASS_NAME =
   "relative isolate rounded-[2px] text-[var(--text-truncate-highlight-foreground,currentColor)] before:pointer-events-none before:absolute before:inset-x-0 before:inset-y-0 before:-z-10 before:rounded-[2px] before:bg-[var(--text-truncate-highlight-background,#fde68a)]";

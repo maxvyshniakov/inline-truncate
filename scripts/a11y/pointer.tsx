@@ -4,7 +4,7 @@ import { TextTruncate } from "../../src/index";
 
 // Truncated cells in a positioned scroll container, as a data grid lays them out:
 // pointer, selection, overflow and focus must see the visible string only.
-export const rows = [
+const rows = [
   ["Quarterly revenue report for the northern region, final draft v3.pdf", "Board minutes, annual general meeting, approved.docx"],
   ["Customer interviews, southern district, raw transcripts.txt", "Engineering roadmap with hiring plan and budget.xlsx"],
   ["release...notes...final.txt with periods on both sides.md", "Marketing campaign assets, spring launch, approved.zip"],
@@ -59,7 +59,7 @@ function Page() {
 // Measured roots flush against a scrolling box with no inline room: the paint
 // clip past their sides must not scroll it, cut, fitting, plain middle or the
 // marker alone.
-export const flushCases: Array<{
+const flushCases: Array<{
   width: number;
   mode: "end" | "middle";
   text: string;
@@ -87,4 +87,4 @@ function Flush() {
 }
 
 createRoot(document.querySelector("#fixture")!).render(<><Page /><Flush /></>);
-Object.assign(window, { pointerRows: rows, readSizes: sizes });
+Object.assign(window, { readSizes: sizes });

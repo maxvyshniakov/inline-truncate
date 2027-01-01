@@ -10,7 +10,7 @@
 // box-shadow, emulated in page.html) keeps that 1px and its rounded corners
 // on both sides of a match at the start, in the middle and at the end of a
 // fitting text, and of a marker next to the cut; the room for it leaves the
-// root's box, and what Inline Measure reports for it, as on origin/dev.
+// root's box, and what Inline Measure reports for it, as for the plain truncate root.
 // Measured and CSS truncation keep the same end of the text and put the dots
 // on the same side, in left-to-right and right-to-left text.
 import fs from "node:fs";
@@ -45,7 +45,7 @@ const cases = [
   { id: "fit/middle/long-as", width: "fit", mode: "middle", query: "as", text: TEXT, reference: "" },
   { id: "fit/middle/long-o", width: "fit", mode: "middle", query: "o", text: TEXT, reference: "" },
   // The root's box with a consumer's spacing or box model, measured and cut,
-  // against the box origin/dev gave it.
+  // against the plain truncate root's box.
   ...["", "px-2", "mx-2", "border", "box-border"].flatMap((reference) => [
     { id: `box/${reference || "none"}/fit`, width: "fit", mode: "end", query: "as", text: TEXT, reference },
     { id: `box/${reference || "none"}/cut`, width: 120, mode: "end", query: "as", text: TEXT, reference },
@@ -172,10 +172,10 @@ function problems(cell, byId) {
     const [ownLeft, ownRight] = insets(cell.root, cell.cell);
     const [refLeft, refRight] = insets(cell.reference.root, cell.reference.cell);
     if (Math.abs(ownLeft - refLeft) > 0.01 || Math.abs(ownRight - refRight) > 0.01) {
-      found.push(`the root sits ${ownLeft.toFixed(2)}px and ${ownRight.toFixed(2)}px inside its cell, origin/dev's box ${refLeft.toFixed(2)}px and ${refRight.toFixed(2)}px`);
+      found.push(`the root sits ${ownLeft.toFixed(2)}px and ${ownRight.toFixed(2)}px inside its cell, the reference box ${refLeft.toFixed(2)}px and ${refRight.toFixed(2)}px`);
     }
     if (Math.abs(cell.inlineWidth - cell.reference.inlineWidth) > 0.01) {
-      found.push(`Inline Measure reports ${cell.inlineWidth.toFixed(2)}px for the root, ${cell.reference.inlineWidth.toFixed(2)}px for origin/dev's box`);
+      found.push(`Inline Measure reports ${cell.inlineWidth.toFixed(2)}px for the root, ${cell.reference.inlineWidth.toFixed(2)}px for the reference box`);
     }
   }
   const pair = /^(bidi\/.+)\/measured$/.exec(cell.id);

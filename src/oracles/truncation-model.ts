@@ -4,7 +4,7 @@ import { graphemeBoundaries, textWidth } from "./text-model.js";
 export type Side = "end" | "start" | "middle";
 
 /** Kept grapheme counts at each end. */
-export interface Kept {
+interface Kept {
   start: number;
   end: number;
 }

@@ -207,7 +207,7 @@ export function widthCacheKey(value: string, cut: TruncationCut | undefined, byC
 const FIT_MARGIN = 2;
 
 /** An input whose change can make what a job measured stale. */
-export type MeasurementChange = "text" | "style" | "query" | "mode";
+type MeasurementChange = "text" | "style" | "query" | "mode";
 
 /**
  * Drops what a changed input makes stale. The rules, in one place:

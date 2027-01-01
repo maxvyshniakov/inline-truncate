@@ -115,7 +115,7 @@ export function fakeMatchMedia(queries: FakeMediaQuery[]) {
   };
 }
 
-export interface MeasuredLayoutOptions {
+interface MeasuredLayoutOptions {
   characterWidth?: number;
   queuedFrames?: boolean;
   stubRect?: boolean;
