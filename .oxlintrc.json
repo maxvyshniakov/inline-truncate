@@ -1,8 +1,36 @@
 {
   "plugins": ["typescript", "unicorn", "oxc", "react", "jsx-a11y"],
   "categories": { "correctness": "error" },
+  "jsPlugins": [{ "name": "landmines", "specifier": "@interfere/landmines" }],
   "rules": {
+    "landmines/no-cold-import-in-test": "error",
+    "landmines/no-conditional-expect": "error",
+    "landmines/no-elapsed-time-bound": "error",
+    "landmines/no-fixed-sleep": "error",
+    "landmines/no-flake-masking": "error",
+    "landmines/no-imported-mutation": "error",
+    "landmines/no-parameter-branch": "error",
+    "landmines/no-project-max-workers": "error",
+    "landmines/no-self-container-query": "error",
+    "landmines/no-shared-signal": "error",
+    "landmines/no-silent-catch": "error",
+    "landmines/no-unsignaled-poll": "error",
     "react/rules-of-hooks": "error"
   },
+  "overrides": [
+    {
+      "files": ["scripts/**/*.test.*", "src/oracles/**"],
+      "excludeFiles": ["src/oracles/scheduler.oracle.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "error"
+      }
+    },
+    {
+      "files": ["scripts/a11y/pointer.mjs"],
+      "rules": {
+        "landmines/no-fixed-sleep": "off"
+      }
+    }
+  ],
   "ignorePatterns": ["**/dist/**", "**/node_modules/**"]
 }
