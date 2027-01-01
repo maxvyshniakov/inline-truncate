@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "note": "Bundle sizes at the last release and the last size audit. Written by package-kit; only jumpNotes is edited by hand.",
-  "release": "0.8.2",
+  "release": "0.8.3",
   "releaseDate": "2026-12-30",
   "externals": [
     "react",
@@ -9,8 +9,8 @@
   ],
   "consumers": {
     "full": {
-      "bytes": 59007,
-      "gzipBytes": 22362
+      "bytes": 58979,
+      "gzipBytes": 22349
     }
   },
   "jumpNotes": [],
@@ -33,7 +33,7 @@
     "dist/scheduler.js": 12291,
     "dist/text-truncate.js": 4471,
     "dist/truncation.js": 3603,
-    "inline-measure/dist/index.js": 318,
+    "inline-measure/dist/index.js": 290,
     "inline-measure/dist/internal.js": 3805
   },
   "entries": {
