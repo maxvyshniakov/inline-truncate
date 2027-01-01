@@ -2,7 +2,7 @@
 // each list the verification steps. A step in one list only is a check one gate skips.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -36,9 +36,10 @@ function unmetNeeds(toml) {
   );
 }
 
+const { scripts } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
+
 /** What `bun run typecheck` compiles: the files of every config its command names, as repository paths. */
 function typecheckedFiles() {
-  const { scripts } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
   const configs = [...scripts.typecheck.matchAll(/\btsc\b[^&]*? -p (\S+)/g)].map(([, config]) => config);
   return configs.flatMap((config) => {
     const shown = execFileSync("node_modules/.bin/tsc", ["--showConfig", "-p", config], { cwd: root, encoding: "utf8" });
@@ -50,17 +51,39 @@ function typecheckedFiles() {
 const TYPESCRIPT_IN_SCRIPTS = ["scripts/*.ts", "scripts/*.tsx", "scripts/*.mts", "scripts/*.cts"];
 
 /**
- * The TypeScript under scripts/ in the working tree, where tsc expands its globs too: new files count before
- * `git add`, deleted ones do not.
+ * The files matching Git pathspecs in the working tree, where tsc and the test runners expand their globs too: new
+ * files count before `git add`, deleted ones do not.
  */
-const scriptsInTree = () =>
-  execFileSync(
-    "git",
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...TYPESCRIPT_IN_SCRIPTS],
-    { cwd: root, encoding: "utf8" },
-  )
+const filesInTree = (...pathspecs) =>
+  execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...pathspecs], {
+    cwd: root,
+    encoding: "utf8",
+  })
     .split("\0")
     .filter((file) => file && existsSync(new URL(file, root)));
+
+const shellLines = (command) =>
+  execFileSync("sh", ["-c", command], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${fileURLToPath(new URL("node_modules/.bin", root))}:${process.env.PATH}` },
+  })
+    .split("\n")
+    .filter(Boolean);
+
+/**
+ * The test files a package script runs, as repository paths. The shell expands the arguments as it does for the script;
+ * `node --test` then expands the globs left in them, and Vitest lists its own files.
+ */
+function testFilesRunBy(script) {
+  return script.split(" && ").flatMap((command) => {
+    if (command.startsWith("node --test ")) {
+      return globSync(shellLines(command.replace("node --test", "printf '%s\\n'")), { cwd: root });
+    }
+    assert.match(command, /^(\w+=\S+ )*vitest .*\brun\b/, `unknown test runner: ${command}`);
+    return shellLines(command.replace(/\brun\b/, "list --filesOnly"));
+  });
+}
 
 const lanefather = readToml(fileURLToPath(new URL("../.lanefather.toml", import.meta.url)));
 
@@ -83,5 +106,11 @@ test("--release adds only the documented arguments to those steps", () => {
 
 test("typecheck covers every TypeScript file under scripts/", () => {
   const checked = new Set(typecheckedFiles());
-  assert.deepEqual(scriptsInTree().filter((file) => !checked.has(file)), []);
+  assert.deepEqual(filesInTree(...TYPESCRIPT_IN_SCRIPTS).filter((file) => !checked.has(file)), []);
+});
+
+test("the test and oracle steps run every test file under src/ and scripts/", () => {
+  const run = new Set([scripts.test, scripts["test:oracles"]].flatMap(testFilesRunBy));
+  const testFiles = filesInTree("src", "scripts").filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
+  assert.deepEqual(testFiles.filter((file) => !run.has(file)), []);
 });

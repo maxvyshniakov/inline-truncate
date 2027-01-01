@@ -28,7 +28,7 @@
     "check:consumer": "package-kit packed-consumer",
     "check:size": "package-kit size",
     "lint": "oxlint --config .oxlintrc.json --max-warnings=0 src scripts package-kit.config.mjs vitest.config.ts vitest.oracles.config.ts",
-    "test": "node --test scripts/*.test.mjs scripts/perf/*.test.mjs scripts/a11y/*.test.mjs scripts/deps/*.test.mjs && vitest --config vitest.config.ts run",
+    "test": "node --test 'scripts/**/*.test.mjs' && vitest --config vitest.config.ts run",
     "test:oracles": "vitest --config vitest.oracles.config.ts run --passWithNoTests=false -t 'fixed seed|calibration|determinism'",
     "test:oracles:deep": "ORACLE_RUNS_MULTIPLIER=25 vitest --config vitest.oracles.config.ts run",
     "deps:update": "node scripts/deps/update.mjs",
