@@ -21,6 +21,7 @@ All default examples and documentation use English.
   fallback may go, is `packages/sid-kit/docs/supported-browsers.md` in `maxvyshniakov/sid-kit`.
 - Pushing, CI, releases and publishing: [docs/agents/publishing.md](docs/agents/publishing.md).
 - Checks, the `bun run verify` gate and pins: [docs/agents/checks.md](docs/agents/checks.md).
+- Issue tracker and reconciliation: [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
 - Release, publish, changelog checks and packed-consumer checks come from `@maxvyshniakov/package-kit`
   (`package-kit.config.mjs`); declarative verification steps and the `pre-push` / `reference-transaction` hooks
   come from Lanefather (`.lanefather.toml`), with `scripts/verify.mjs` for CI and `release-gate`.

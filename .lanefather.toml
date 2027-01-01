@@ -1,5 +1,8 @@
 project = "inline-truncate"
 
+[tickets]
+outcomes = "required"
+
 [checks]
 slots = 1
 prepare = ["bun", "install", "--frozen-lockfile"]
