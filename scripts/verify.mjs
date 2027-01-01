@@ -42,6 +42,7 @@ export function buildSteps({ release = false, browser = false } = {}) {
         { name: "size", command: ["bun", ["run", "check:size"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
         { name: "packed-consumer", command: ["bun", ["run", "check:consumer"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
         { name: "lint", command: ["bun", ["run", "lint"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
+        { name: "test-hygiene", command: ["bun", ["run", "check:hygiene"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
         { name: "test", command: ["bun", ["run", "test"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
         { name: "oracles", command: ["bun", ["run", "test:oracles"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },
         { name: "typecheck", command: ["bun", ["run", "typecheck"]], timeoutMs: PLAIN_STEP_TIMEOUT_MS },

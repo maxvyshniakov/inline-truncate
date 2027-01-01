@@ -59,10 +59,11 @@ it("measures disabled optical sizing with a styled probe that preserves it", () 
 it("avoids extra getComputedStyle reads when creating styled probes", () => {
   const source = document.createElement("span");
   document.body.append(source);
-  const computed = getComputedStyle(source);
   const styleSpy = vi.spyOn(window, "getComputedStyle");
+  const computed = window.getComputedStyle(source);
   const probe = createStyledProbe({ element: source, computed, lang: "" });
-  expect(styleSpy).not.toHaveBeenCalled();
+  // Only the read above: the spy sees reads, and the probe adds none.
+  expect(styleSpy).toHaveBeenCalledTimes(1);
   expect(probe.tagName).toBe("SPAN");
   source.remove();
 });

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "rules": {
+    "fixed-sleep": {},
+    "timing-assert": {},
+    "classname-split": {},
+    "unasserted-computed-style-spy": {},
+    "unfiltered-console-spy": {}
+  }
+}

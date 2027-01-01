@@ -12,6 +12,17 @@ const BUNDLED = ["cn", "inline-measure"];
 const INSTALLED = [...BUNDLED, "linebreak", "unicode-trie", "fflate", "react", "react-dom", "scheduler"];
 
 export default {
+  // package-kit test-hygiene (bun run check:hygiene); counts only shrink. Left out: ui-assertion, css-file-read and
+  // inline-browser-mock, which existing tests do not meet.
+  testHygiene: {
+    rules: [
+      "fixed-sleep",
+      "timing-assert",
+      "classname-split",
+      "unasserted-computed-style-spy",
+      "unfiltered-console-spy",
+    ],
+  },
   packedConsumer: {
     // The bundler for the pure-imports probe, at its devDependencies pin.
     dependencies: ["vite"],

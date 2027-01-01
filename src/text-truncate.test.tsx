@@ -1,5 +1,5 @@
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { TextTruncate } from "./index";
 import {
@@ -480,10 +480,18 @@ describe("first-paint truncation on mount in middle mode", () => {
 });
 
 describe("subpixel fit boundaries", () => {
+  let computedStyleSpy: MockInstance<typeof window.getComputedStyle> | undefined;
+
+  // Every test here depends on the component reading the mocked box.
+  afterEach(() => {
+    expect(computedStyleSpy).toHaveBeenCalled();
+    computedStyleSpy = undefined;
+  });
+
   // Overrides computed properties of the TextTruncate root; the box is read live.
   function mockComputedBox(box: () => Partial<CSSStyleDeclaration>) {
     const nativeGetComputedStyle = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+    computedStyleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
       const style = nativeGetComputedStyle(el, pseudo);
       if (!el.hasAttribute("data-truncate")) return style;
       return new Proxy(style, {
