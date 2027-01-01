@@ -2,7 +2,8 @@
 
 ## Focused
 - Unit tests: `bunx vitest --config vitest.config.ts run src/<file>.test.ts`.
-- Types: `bun run typecheck:fast` (the build config only), `bun run typecheck` (build and tests).
+- Types: `bun run typecheck:fast` (the build config only), `bun run typecheck` (build, tests and the
+  TypeScript under `scripts/`; `scripts/verify.test.mjs` fails for a file it misses).
 - Lint: `bun run lint`. It includes the `@interfere/landmines` rules for tests that lie or flake, as errors;
   `scripts/lint-config.test.mjs` plants a violation of each. Fix the finding, never suppress it. Off:
   - `no-test-doubles` outside `scripts/` and `src/oracles/`: happy-dom has no Canvas, layout or frames, so those tests

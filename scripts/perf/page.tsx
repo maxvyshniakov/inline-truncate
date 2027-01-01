@@ -30,10 +30,10 @@ const nativeMeasure = CanvasRenderingContext2D.prototype.measureText;
 const nativeComputedStyle = window.getComputedStyle;
 function instrument(enabled: boolean) {
   window.getComputedStyle = enabled ? function (...args) { styleReads += 1; return nativeComputedStyle.apply(window,args); } : nativeComputedStyle;
-  Range.prototype.getBoundingClientRect = enabled ? function () { domReads += 1; return nativeRangeRect.call(this); } : nativeRangeRect;
-  Element.prototype.getBoundingClientRect = enabled ? function () { domReads += 1; return nativeRect.call(this); } : nativeRect;
+  Range.prototype.getBoundingClientRect = enabled ? function (this: Range) { domReads += 1; return nativeRangeRect.call(this); } : nativeRangeRect;
+  Element.prototype.getBoundingClientRect = enabled ? function (this: Element) { domReads += 1; return nativeRect.call(this); } : nativeRect;
   Object.defineProperty(Element.prototype,"clientWidth",enabled ? {...clientWidthDescriptor,get(){domReads += 1;return clientWidthDescriptor.get!.call(this);}} : clientWidthDescriptor);
-  CanvasRenderingContext2D.prototype.measureText = enabled ? function (text) {
+  CanvasRenderingContext2D.prototype.measureText = enabled ? function (this: CanvasRenderingContext2D, text) {
     calls += 1; units += text.length;
     return nativeMeasure.call(this, text);
   } : nativeMeasure;

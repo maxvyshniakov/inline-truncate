@@ -2,10 +2,13 @@
 // each list the verification steps. A step in one list only is a check one gate skips.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { buildSteps } from "./verify.mjs";
+
+const root = new URL("../", import.meta.url);
 
 /** Bun reads TOML; Node does not. */
 function readToml(file) {
@@ -33,6 +36,22 @@ function unmetNeeds(toml) {
   );
 }
 
+/** What `bun run typecheck` compiles: the files of every config its command names, as repository paths. */
+function typecheckedFiles() {
+  const { scripts } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
+  const configs = [...scripts.typecheck.matchAll(/\btsc\b[^&]*? -p (\S+)/g)].map(([, config]) => config);
+  return configs.flatMap((config) => {
+    const shown = execFileSync("node_modules/.bin/tsc", ["--showConfig", "-p", config], { cwd: root, encoding: "utf8" });
+    return JSON.parse(shown).files.map((file) => file.replace(/^\.\//, ""));
+  });
+}
+
+/** Git's `*` crosses directories, so these match at any depth. */
+const trackedScripts = () =>
+  execFileSync("git", ["ls-files", "--", "scripts/*.ts", "scripts/*.tsx"], { cwd: root, encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean);
+
 const lanefather = readToml(fileURLToPath(new URL("../.lanefather.toml", import.meta.url)));
 
 test("the pre-push hook and verify run the same steps", () => {
@@ -50,4 +69,9 @@ test("--release adds only the documented arguments to those steps", () => {
     gateSteps({ release: true }),
     hookSteps(lanefather).map(({ name, command }) => ({ name, command: [...command, ...(RELEASE_ARGUMENTS[name] ?? [])] })),
   );
+});
+
+test("typecheck covers every TypeScript file under scripts/", () => {
+  const checked = new Set(typecheckedFiles());
+  assert.deepEqual(trackedScripts().filter((file) => !checked.has(file)), []);
 });
