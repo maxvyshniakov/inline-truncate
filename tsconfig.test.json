@@ -10,6 +10,8 @@
     "src/**/*.tsx",
     "scripts/**/*.ts",
     "scripts/**/*.tsx",
+    "scripts/**/*.mts",
+    "scripts/**/*.cts",
     "vitest.config.ts",
     "vitest.oracles.config.ts"
   ]

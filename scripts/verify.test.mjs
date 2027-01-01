@@ -2,7 +2,7 @@
 // each list the verification steps. A step in one list only is a check one gate skips.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -47,10 +47,20 @@ function typecheckedFiles() {
 }
 
 /** Git's `*` crosses directories, so these match at any depth. */
-const trackedScripts = () =>
-  execFileSync("git", ["ls-files", "--", "scripts/*.ts", "scripts/*.tsx"], { cwd: root, encoding: "utf8" })
-    .split("\n")
-    .filter(Boolean);
+const TYPESCRIPT_IN_SCRIPTS = ["scripts/*.ts", "scripts/*.tsx", "scripts/*.mts", "scripts/*.cts"];
+
+/**
+ * The TypeScript under scripts/ in the working tree, where tsc expands its globs too: new files count before
+ * `git add`, deleted ones do not.
+ */
+const scriptsInTree = () =>
+  execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...TYPESCRIPT_IN_SCRIPTS],
+    { cwd: root, encoding: "utf8" },
+  )
+    .split("\0")
+    .filter((file) => file && existsSync(new URL(file, root)));
 
 const lanefather = readToml(fileURLToPath(new URL("../.lanefather.toml", import.meta.url)));
 
@@ -73,5 +83,5 @@ test("--release adds only the documented arguments to those steps", () => {
 
 test("typecheck covers every TypeScript file under scripts/", () => {
   const checked = new Set(typecheckedFiles());
-  assert.deepEqual(trackedScripts().filter((file) => !checked.has(file)), []);
+  assert.deepEqual(scriptsInTree().filter((file) => !checked.has(file)), []);
 });
