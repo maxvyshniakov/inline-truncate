@@ -54,7 +54,7 @@
   },
   "devDependencies": {
     "@interfere/landmines": "0.5.0",
-    "@maxvyshniakov/package-kit": "https://registry.npmjs.org/@maxvyshniakov/package-kit/-/package-kit-2.3.0.tgz",
+    "@maxvyshniakov/package-kit": "https://registry.npmjs.org/@maxvyshniakov/package-kit/-/package-kit-2.4.0.tgz",
     "@tanstack/oracles": "0.0.11",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
@@ -64,7 +64,7 @@
     "@types/react-dom": "19.3.0",
     "fast-check": "4.11.1",
     "happy-dom": "21.0.4",
-    "oxlint": "1.99.0",
+    "oxlint": "1.100.0",
     "playwright": "1.66.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
